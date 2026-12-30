@@ -112,6 +112,13 @@ static AsVal ret_zero(AsVm *vm, AsVal this_, int argc, AsVal *argv) {
     return as_num(0);
 }
 
+// GetMagicTypeOverride(character, player): the 2026 build's f_SetPlayerMagic takes the magic's
+// type from here (a painted character may have another's). Each character has its own.
+static AsVal magic_type_override(AsVm *vm, AsVal this_, int argc, AsVal *argv) {
+    (void)vm; (void)this_;
+    return ARG(0);
+}
+
 // GetGameMode(): what Local Game's mode menu picked (CC_MODE_*). The executable answers
 // 0 for the story, 1 for All You Can Quaff, 3 for Arena.
 int cc_game_mode;
@@ -1186,6 +1193,10 @@ void cc_host_init(AsVm *vm) {
         // executable the write never sticks; the level then loads its BSP through
         // f_BSPLoadLevel (bsp_load_level below).
         as_pin_in_levels(vm, "console_version", as_bool(1));
+        // The HUD's own frames: the player's name there, not the placeholder "Gamertag".
+        static const char *huds[] = {"hud1", "hud2", "hud3", "hud4"};
+        for (size_t i = 0; i < sizeof huds / sizeof *huds; i++)
+            as_pin_in_clip(vm, "console_version", as_bool(1), huds[i]);
     }
     as_pin_fn(vm, "active_players", "f_CheckHealthPots", auto_potion_players);   // Auto Potion
     as_def_fn(vm, vm->global, "f_BSPLoadLevel", bsp_load_level);
@@ -1209,6 +1220,7 @@ void cc_host_init(AsVm *vm) {
     cc_own_dlc_characters();
     cc_own_dlc_items();
     as_def_fn(vm, g, "GetGameMode", game_mode);
+    as_def_fn(vm, g, "GetMagicTypeOverride", magic_type_override);
     as_def_fn(vm, g, "UseCircleSelect", ret_false);   // (PS3 files: Circle never confirms)
     // QuitTo("menu.cok6") / ChangeMovie(quitto): back to the executable's menus (backing out of
     // character select, the end of a one-player Arena match, leaving All You Can Quaff)

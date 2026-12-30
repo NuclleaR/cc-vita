@@ -75,8 +75,11 @@ static void tri(const Vertex *a, const Vertex *b, const Vertex *c, int ref, int 
         }
 }
 
-// A bitmap-filled triangle: texture coordinates interpolated, nearest texel, times the tint.
-static void tri_tex(const Vertex *v[3], const float uv[3][2], const BitmapFill *bf, const float tint[4], int ref, int op) {
+// A bitmap-filled triangle: texture coordinates interpolated, nearest texel, times the tint; then
+// sub is taken off.
+static void tri_tex(const Vertex *v[3], const float uv[3][2], const DrawItem *it, int ref, int op) {
+    const BitmapFill *bf = it->bf;
+    const float *tint = it->tint;
     const Bitmap *bm = bf->bitmap;
     float minx = v[0]->x, maxx = minx, miny = v[0]->y, maxy = miny;
     for (int i = 1; i < 3; i++) {
@@ -111,7 +114,10 @@ static void tri_tex(const Vertex *v[3], const float uv[3][2], const BitmapFill *
             const uint8_t *texel = bm->rgba + ((size_t)ty * bm->w + tx) * 4;
             float al = texel[3] / 255.0f * tint[3];
             uint8_t *p = px + (y * W + x) * 3;
-            for (int k = 0; k < 3; k++) p[k] = (uint8_t)(p[k] * (1 - al) + texel[k] * tint[k] * al);
+            for (int k = 0; k < 3; k++) {
+                float c = p[k] * (1 - al) + texel[k] * tint[k] * al - it->sub[k] * tint[3] * 255;
+                p[k] = c < 0 ? 0 : (uint8_t)c;
+            }
         }
 }
 
@@ -132,7 +138,7 @@ static void rasterise(const DrawList *vb) {
                     const Vertex *v[3] = {&a, &b, &cc};
                     float uv[3][2];
                     for (int j = 0; j < 3; j++) render_item_uv(it, i + j, uv[j]);
-                    tri_tex(v, uv, it->bf, it->tint, cmd->ref, cmd->op);
+                    tri_tex(v, uv, it, cmd->ref, cmd->op);
                 } else {
                     tri(&a, &b, &cc, cmd->ref, cmd->op);
                 }

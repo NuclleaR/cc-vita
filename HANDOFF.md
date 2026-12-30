@@ -441,3 +441,26 @@ screen-sized texture without MSAA once per tick (main.c vignette_rt_draw; a smal
 the wrong size on the Vita), and on
 boot the knights' loading screen covers from the intro end while it's read (cc_loading_hold); it's
 not read during the intro (that slowed the intro down).
+
+## The game's 2026 build (2026-12-30)
+Steam's files changed in 2026; the engine was made for the 2012 ones. What is different:
+- **Tag 148 has pictures now** (93 in the game's files: skies, level 11's smoke, menu parts, white
+  squares that are coloured for shadows and zones). Behind the box: a header "LXIP" (aligned in the
+  file; words 4 and 5 the size, 9 where the pixels start), straight RGBA, the first row at the top, some
+  bytes more after it. `swf.c` parse_picture/set_picture make it a bitmap fill of the whole box; a box
+  without a picture is invisible as before, and as a mask it's still only its box.
+- **Pictures are placed with an added colour** (sky1's and sky2's hours of the day). The tint multiplies,
+  so for an opaque picture what is taken off goes in `DrawItem.sub`: a second pass with a white texture
+  and a subtracting blend (main.c make_sub_program). An added opacity counts in the tint.
+- **`GetMagicTypeOverride(type, player)`** is asked for a knight's magic: we give the type back. Without
+  it the magic button's glow never stopped: its clip (a frame for each magic) ran through them all and
+  stayed on the knight.
+- **The HUD's own frame scripts ask for console_version** ("Gamertag" over the health bar without it):
+  `as_pin_in_clip`, for the clips hud1 to hud4.
+- **MENU.swf's button panel has other depths**: `LAYOUTS` in cc_native.c has both builds'.
+- A bitmap with no room in video memory gets its texture in main memory (log line), and a file's
+  textures go with it (`swf_bitmap_gone`).
+Not faults: the title smoke's hard grey discs and level 13's darkness are drawn so in the game's files,
+and hosttest draws gradients in steps (one colour a triangle; the Vita blends them).
+Tests: `tests/run.sh [GAME_DIR]` builds the engine and hosttest in build/host and runs them;
+GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own files.

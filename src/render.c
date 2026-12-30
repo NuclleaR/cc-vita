@@ -483,10 +483,18 @@ static const uint32_t *cache_get(RecolourCache *rc, const Mesh *mesh, const CXfo
 void render_bitmap_fill(const BitmapFill *bf, Mat m, CXform cx, DrawList *out) {
     if (!bf->mesh.nverts) return;
     if (out->view[2] > out->view[0] && offscreen(bf->mesh.bounds, m, out->view)) return;
-    DrawItem it = {&bf->mesh, m, NULL, -1, bf, {0, 0, 0, 0}};
-    if (!out->masking) {   // the GPU tint multiplies; additive colour is folded in roughly
-        for (int k = 0; k < 4; k++) it.tint[k] = cx.mul[k] + (k == 3 ? 0 : cx.add[k] / 255.0f);
-        for (int k = 0; k < 4; k++) it.tint[k] = it.tint[k] < 0 ? 0 : it.tint[k] > 1 ? 1 : it.tint[k];
+    DrawItem it = {.mesh = &bf->mesh, .m = m, .cv = -1, .bf = bf};
+    if (!out->masking) {
+        // The GPU tint multiplies. An added colour folded into it is right for white (the 2026
+        // build's shadows and zones are white pictures, coloured) and for the opacity, and rough
+        // for the rest; so what is taken from an opaque picture (the skies' hours of the day)
+        // goes in sub, a second pass.
+        for (int k = 0; k < 4; k++) {
+            float add = cx.add[k] / 255.0f;
+            if (k < 3 && add < 0 && bf->bitmap && bf->bitmap->opaque) { it.sub[k] = -add; add = 0; }
+            it.tint[k] = cx.mul[k] + add;
+            it.tint[k] = it.tint[k] < 0 ? 0 : it.tint[k] > 1 ? 1 : it.tint[k];
+        }
     }
     add_item(out, &it);
 }
@@ -507,6 +515,7 @@ static void emit_shape(Shape *s, Mat m, CXform cx, DrawList *out) {
         Mat b = {s->box[2] - s->box[0], 0, 0, s->box[3] - s->box[1], s->box[0], s->box[1]};
         DrawItem it = {&box_quad, mat_mul(m, b), NULL, -1, NULL, {0, 0, 0, 0}};
         add_item(out, &it);
+        return;   // (its picture has the same extent)
     }
     const Mesh *mesh = &s->mesh;
     int n = mesh->nverts;

@@ -40,6 +40,7 @@ typedef struct {
     const BitmapFill *bf;      // a bitmap fill (mesh is bf->mesh): drawn textured, multiplied by tint
     float tint[4];
     const uint32_t *col;       // cached recoloured colours (GPU-visible), or NULL
+    float sub[3];              // a bitmap fill's: taken off the colour under it afterwards, times tint[3]
 } DrawItem;
 
 // Recoloured vertex colours, kept across frames. Colour transforms are usually

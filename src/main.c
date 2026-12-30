@@ -57,6 +57,7 @@ int _newlib_heap_size_user = 160 * 1024 * 1024;
 #define ACH_PATH DATA_DIR "achievements.dat"
 #define SETTINGS_PATH DATA_DIR "settings.txt"   // Help & Options' Settings: volumes, Auto Potion
 #define MAX_BATCH 65535   // u16 indices; a multiple of 3
+#define SCREEN_MSAA SCE_GXM_MULTISAMPLE_4X
 #define SCREEN_W 960.0f
 #define SCREEN_H 544.0f
 
@@ -221,6 +222,50 @@ static void make_split_program(void) {
     if (sceGxmShaderPatcherCreateVertexProgram(sp, id, attr, 2, st, 2, &g_split_vp) < 0) g_split_vp = NULL;
 }
 
+// vita2d's tinted texture shader again, but what it gives is taken off what's on the screen: with
+// a white texture, the second pass of a picture with a colour taken from it (DrawItem.sub).
+extern const SceGxmProgram texture_v_gxp_start, texture_tint_f_gxp_start;
+static SceGxmFragmentProgram *g_sub_fp;
+static vita2d_texture *g_white;
+
+static void make_sub_program(void) {
+    SceGxmShaderPatcher *sp = vita2d_get_shader_patcher();
+    SceGxmShaderPatcherId id;
+    static const SceGxmBlendInfo blend = {
+        .colorMask = SCE_GXM_COLOR_MASK_ALL,
+        .colorFunc = SCE_GXM_BLEND_FUNC_REVERSE_SUBTRACT,
+        .alphaFunc = SCE_GXM_BLEND_FUNC_ADD,
+        .colorSrc = SCE_GXM_BLEND_FACTOR_SRC_ALPHA,
+        .colorDst = SCE_GXM_BLEND_FACTOR_ONE,
+        .alphaSrc = SCE_GXM_BLEND_FACTOR_ZERO,
+        .alphaDst = SCE_GXM_BLEND_FACTOR_ONE,
+    };
+    g_white = vita2d_create_empty_texture(8, 8);
+    if (!g_white) return;
+    memset(vita2d_texture_get_datap(g_white), 0xff, vita2d_texture_get_stride(g_white) * 8);
+    if (sceGxmShaderPatcherRegisterProgram(sp, &texture_tint_f_gxp_start, &id) < 0 ||
+        sceGxmShaderPatcherCreateFragmentProgram(sp, id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCREEN_MSAA, &blend,
+                                                 &texture_v_gxp_start, &g_sub_fp) < 0)
+        g_sub_fp = NULL;
+}
+
+// A picture's triangles, in the texture program that is set.
+static void draw_textured(SceGxmContext *ctx, const TexVertex *tv, int nverts, const float wvp[16], const vita2d_texture *tex,
+                          const float tint[4]) {
+    sceGxmSetFragmentTexture(ctx, 0, &tex->gxm_tex);
+    void *fub;
+    sceGxmReserveFragmentDefaultUniformBuffer(ctx, &fub);
+    sceGxmSetUniformDataF(fub, _vita2d_textureTintColorParam, 0, 4, tint);
+    for (int off = 0; off < nverts; off += MAX_BATCH) {
+        int count = nverts - off < MAX_BATCH ? nverts - off : MAX_BATCH;
+        void *ub;
+        sceGxmReserveVertexDefaultUniformBuffer(ctx, &ub);
+        sceGxmSetUniformDataF(ub, _vita2d_textureWvpParam, 0, 16, wvp);
+        sceGxmSetVertexStream(ctx, 0, tv + off);
+        sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, g_indices, count);
+    }
+}
+
 // Draws the items from..to-1 of a frame's list (all of it: draw_list).
 static void draw_list_range(const DrawList *dl, int from, int to) {
     static const SceGxmStencilOp ops[] = {SCE_GXM_STENCIL_OP_KEEP, SCE_GXM_STENCIL_OP_INCR, SCE_GXM_STENCIL_OP_DECR};
@@ -265,17 +310,12 @@ static void draw_list_range(const DrawList *dl, int from, int to) {
                 SceGxmTextureAddrMode am = it->bf->clip ? SCE_GXM_TEXTURE_ADDR_CLAMP : SCE_GXM_TEXTURE_ADDR_REPEAT;
                 sceGxmTextureSetUAddrMode(&tex->gxm_tex, am);
                 sceGxmTextureSetVAddrMode(&tex->gxm_tex, am);
-                sceGxmSetFragmentTexture(ctx, 0, &tex->gxm_tex);
-                void *fub;
-                sceGxmReserveFragmentDefaultUniformBuffer(ctx, &fub);
-                sceGxmSetUniformDataF(fub, _vita2d_textureTintColorParam, 0, 4, it->tint);
-                for (int off = 0; off < it->mesh->nverts; off += MAX_BATCH) {
-                    int count = it->mesh->nverts - off < MAX_BATCH ? it->mesh->nverts - off : MAX_BATCH;
-                    void *ub;
-                    sceGxmReserveVertexDefaultUniformBuffer(ctx, &ub);
-                    sceGxmSetUniformDataF(ub, _vita2d_textureWvpParam, 0, 16, wvp);
-                    sceGxmSetVertexStream(ctx, 0, tv + off);
-                    sceGxmDraw(ctx, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, g_indices, count);
+                draw_textured(ctx, tv, it->mesh->nverts, wvp, tex, it->tint);
+                if (g_sub_fp && (it->sub[0] > 0 || it->sub[1] > 0 || it->sub[2] > 0)) {
+                    const float sub[4] = {it->sub[0], it->sub[1], it->sub[2], it->tint[3]};
+                    sceGxmSetFragmentProgram(ctx, g_sub_fp);
+                    draw_textured(ctx, tv, it->mesh->nverts, wvp, g_white, sub);
+                    sceGxmSetFragmentProgram(ctx, _vita2d_textureTintFragmentProgram);
                 }
                 continue;
             }
@@ -482,6 +522,12 @@ static int free_unused_movies(AsVm *vm, RecolourCache *cache, void *cache_mem, s
 // then only on the GPU side
 static void bitmap_to_texture(Bitmap *bm) {
     vita2d_texture *tex = vita2d_create_empty_texture_format(bm->w, bm->h, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR);
+    if (!tex) {   // no room in video memory: slower from main memory, but a sky that is there
+        vita2d_texture_set_alloc_memblock_type(SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE);
+        tex = vita2d_create_empty_texture_format(bm->w, bm->h, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR);
+        vita2d_texture_set_alloc_memblock_type(SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW);
+        log_line("  a picture of %dx%d %s", bm->w, bm->h, tex ? "is in main memory (slow)" : "found no room: not drawn");
+    }
     if (!tex) return;
     uint8_t *dst = vita2d_texture_get_datap(tex);
     unsigned stride = vita2d_texture_get_stride(tex);
@@ -489,6 +535,12 @@ static void bitmap_to_texture(Bitmap *bm) {
     bm->tex = tex;
     free(bm->rgba);
     bm->rgba = NULL;
+}
+
+// swf_bitmap_gone: its movie is being freed (the caller has let the GPU finish)
+static void bitmap_texture_free(Bitmap *bm) {
+    if (bm->tex) vita2d_free_texture(bm->tex);
+    bm->tex = NULL;
 }
 
 // A custom character's whole painting (custom_char.h), read from its cache file straight into
@@ -753,9 +805,6 @@ static Movie *host_movie(const char *name) {
 static void movie_free_at(int i) {   // g_movies[i]'s file, its textures and video memory
     Movie *m = g_movies[i].m;
     log_line("free %s", g_movies[i].name);
-    for (int c = 0; c < 65536; c++)
-        if (m->chars[c].type == CHAR_BITMAP && ((Bitmap *)m->chars[c].ptr)->tex)
-            vita2d_free_texture(((Bitmap *)m->chars[c].ptr)->tex);
     as_forget_movie(m);
     swf_free(m);
     meshes_free(&g_movies[i].gpu);
@@ -2154,11 +2203,13 @@ int main(void) {
     scePowerSetBusClockFrequency(222);
     scePowerSetGpuClockFrequency(222);
     scePowerSetGpuXbarClockFrequency(166);
-    vita2d_init_advanced_with_msaa(16 * 1024 * 1024, SCE_GXM_MULTISAMPLE_4X);
+    vita2d_init_advanced_with_msaa(16 * 1024 * 1024, SCREEN_MSAA);
     swf_bitmap_loaded = bitmap_to_texture;
+    swf_bitmap_gone = bitmap_texture_free;
     vita2d_set_vblank_wait(1);
     g_font = vita2d_load_default_pgf();
     make_split_program();
+    make_sub_program();
     g_indices = gpu_alloc(sizeof(uint16_t) * MAX_BATCH, &g_index_block);
     for (int i = 0; g_indices && i < MAX_BATCH; i++) g_indices[i] = i;
     sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
@@ -2682,9 +2733,6 @@ new_game:   // the title again after Exit to Main Menu
     audio_shutdown();
     as_free(vm);
     for (int i = 0; i < g_nmovies; i++) {
-        for (int c = 0; c < 65536; c++)
-            if (g_movies[i].m->chars[c].type == CHAR_BITMAP && ((Bitmap *)g_movies[i].m->chars[c].ptr)->tex)
-                vita2d_free_texture(((Bitmap *)g_movies[i].m->chars[c].ptr)->tex);
         swf_free(g_movies[i].m);
         meshes_free(&g_movies[i].gpu);
     }

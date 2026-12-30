@@ -380,13 +380,28 @@ static AsVal native_get_button_art(AsVm *vm, AsVal this_, int argc, AsVal *argv)
 // ---- the title menu ---------------------------------------------------------------------
 // MENU.swf's "buttonchoices" panel as the Vita shows it: Local Game, Help & Options and Quit
 // (the online, download, leaderboard and store buttons are hidden), evenly spaced in the
-// panel's own top three slots. Buttons by timeline depth; labels in panel.txtClip.
-static const int MENU_DEPTH[CC_MENU_ITEMS] = {9, 13, 17, 11};
+// panel's own top three slots. Buttons by timeline depth, which the two builds of the game have
+// apart; labels in panel.txtClip.
+typedef struct {
+    int button[CC_MENU_ITEMS];
+    int highlight;     // the chosen button's glowing frame and its button icon
+    int hide[14];      // what the Vita's menu hasn't: the online button first (it comes back as
+                       //   Wi-Fi Game), then the rest up to a 0
+    int news_frame;    // the news box's frame, in the root's body
+    int labels_apart;  // only the top labels stand on their buttons (the rest had icons instead)
+} MenuLayout;
+static const MenuLayout LAYOUTS[] = {
+    // 2012: online + its icon, download, the 3 icon buttons + their icons, merch
+    {{9, 13, 17, 11}, 21, {11, 15, 3, 5, 7, 19, 21, 24, 26, 28}, 63, 0},
+    // 2026: online, the news picture and its frame, leaderboards, download and the paint on it,
+    // the crown, the icons of leaderboards, options and quit
+    {{15, 19, 23, 17}, 27, {17, 6, 8, 13, 21, 25, 27, 32, 34, 36, 38}, 2, 1},
+};
+static const MenuLayout *g_layout = &LAYOUTS[0];   // the panel's that is up
 int cc_menu_wifi;   // the co-op build: the online button comes back as Wi-Fi Game, in the 2nd slot
 #define MENU_SCALE 125     // the panel, larger than the original's
 // per item: its width (_xscale) and where it sits (_x)
 static float item_w[CC_MENU_ITEMS] = {100, 100, 100, 100}, item_x[CC_MENU_ITEMS];
-#define HIGHLIGHT_DEPTH 21   // the chosen button's glowing frame and its button icon
 static float hl_pad[4];      // how far it reaches past a button: left, top, right, bottom (twips)
 
 static AsMc *panel_child(AsMc *panel, int depth) {
@@ -405,12 +420,26 @@ static AsMc *panel_path(AsVm *vm, AsMc *panel, const char *path) {
     return found && v.t == V_OBJ && v.o->type == OBJ_MC ? (AsMc *)v.o : NULL;
 }
 
+// a text field's box in its parent (twips), through where it stands
+static void field_box(AsMc *f, float b[4]) {
+    if (f->text) {
+        const int32_t *r = f->text->bounds;
+        b[0] = f->m.a * r[0] + f->m.tx; b[2] = f->m.a * r[1] + f->m.tx;
+        b[1] = f->m.d * r[2] + f->m.ty; b[3] = f->m.d * r[3] + f->m.ty;
+    } else {
+        render_mc_bounds(f, f->m, b);
+    }
+}
+
 AsMc *cc_menu_attach(AsVm *vm, float x, float y) {
     for (int i = 0; i < CC_MENU_ITEMS; i++) item_w[i] = 100;
     AsVal args[3] = {as_strv(as_str(vm, "buttonchoices")), as_strv(as_str(vm, "menupanel")), as_num(5000)};
     AsVal p = as_call_method(vm, as_objv(&vm->root->obj), "attachMovie", 3, args);
     if (p.t != V_OBJ || p.o->type != OBJ_MC) return NULL;
     AsMc *panel = (AsMc *)p.o;
+    as_drain(vm);   // its stop(), or it goes on to its 2nd frame, where the highlight is another clip
+    g_layout = panel_child(panel, LAYOUTS[0].button[CC_MENU_PLAY]) ? &LAYOUTS[0] : &LAYOUTS[1];
+    const MenuLayout *lay = g_layout;
     set_num(vm, panel, "_x", x);
     set_num(vm, panel, "_y", y);
     int found;
@@ -419,14 +448,14 @@ AsMc *cc_menu_attach(AsVm *vm, float x, float y) {
         AsVal news = as_resolve_path(vm, vm->root, news_box[i], &found);
         if (found) as_set(vm, news, as_atom(vm, "_visible"), as_bool(0));
     }
-    AsVal body = as_resolve_path(vm, vm->root, "body", &found);   // and its unnamed frame (depth 63)
+    AsVal body = as_resolve_path(vm, vm->root, "body", &found);   // and its unnamed frame
     if (found && body.t == V_OBJ && body.o->type == OBJ_MC) {
-        AsMc *frame = panel_child((AsMc *)body.o, 63);
+        AsMc *frame = panel_child((AsMc *)body.o, lay->news_frame);
         if (frame) frame->visible = 0;
     }
     // the highlight frame (with its button icon) sits over Local Game in the file: how far it
     // reaches past the button, to put it around whichever is chosen (cc_menu_highlight)
-    AsMc *hl = panel_child(panel, HIGHLIGHT_DEPTH), *lg = panel_child(panel, 9);
+    AsMc *hl = panel_child(panel, lay->highlight), *lg = panel_child(panel, lay->button[CC_MENU_PLAY]);
     if (hl && lg) {
         float hb[4], gb[4];
         render_mc_shape_bounds(hl, hl->m, hb);
@@ -434,9 +463,8 @@ AsMc *cc_menu_attach(AsVm *vm, float x, float y) {
         float p[4] = {gb[0] - hb[0], gb[1] - hb[1], hb[2] - gb[2], hb[3] - gb[3]};
         memcpy(hl_pad, p, sizeof p);
     }
-    static const int hide[] = {11, 15, 3, 5, 7, 19, 21, 24, 26, 28};   // online (+ its icon), download, the 3 icon buttons (+ icons), merch
-    for (size_t i = cc_menu_wifi; i < sizeof hide / sizeof *hide; i++) {
-        AsMc *b = panel_child(panel, hide[i]);
+    for (size_t i = cc_menu_wifi != 0; i < sizeof lay->hide / sizeof *lay->hide && lay->hide[i]; i++) {
+        AsMc *b = panel_child(panel, lay->hide[i]);
         if (b) b->visible = 0;
     }
     static const char *hide_text[] = {"txtClip.textMultiplayer", "txtClip.textDownload", "txtClip.textMerch"};
@@ -446,10 +474,11 @@ AsMc *cc_menu_attach(AsVm *vm, float x, float y) {
     }
     // Help & Options moves up into the 2nd slot (57 px apart), its label with it, in line
     // with Local Game's left edge
-    AsMc *opt = panel_child(panel, 13), *tile = panel_child(panel, 17), *local = panel_child(panel, 9);
+    AsMc *opt = panel_child(panel, lay->button[CC_MENU_OPTIONS]), *tile = panel_child(panel, lay->button[CC_MENU_QUIT]);
+    AsMc *local = panel_child(panel, lay->button[CC_MENU_PLAY]);
     AsMc *topt = panel_path(vm, panel, "txtClip.textOptions"), *tquit = panel_path(vm, panel, "txtClip.textQuit");
     // the co-op build: Wi-Fi Game (the online button) in the 2nd slot, Help & Options the 3rd
-    AsMc *wifi = cc_menu_wifi ? panel_child(panel, 11) : NULL;
+    AsMc *wifi = cc_menu_wifi ? panel_child(panel, lay->button[CC_MENU_WIFI]) : NULL;
     AsMc *twifi = cc_menu_wifi ? panel_path(vm, panel, "txtClip.textMultiplayer") : NULL;
     AsMc *tlocal = panel_path(vm, panel, "txtClip.textLocalGame");
     if (tquit) tquit->visible = 0;
@@ -463,10 +492,17 @@ AsMc *cc_menu_attach(AsVm *vm, float x, float y) {
             render_mc_bounds(b, b->m, ob);
             double dy = local->m.ty / 20 + 57 * k - b->m.ty / 20;
             double dx = lb[2] > lb[0] && ob[2] > ob[0] ? (lb[0] - ob[0]) / 20 : 0;
-            set_num(vm, b, "_y", b->m.ty / 20 + dy);
-            set_num(vm, b, "_x", b->m.tx / 20 + dx);
             if (lb[2] > lb[0] && ob[2] > ob[0]) item_w[item] = 100 * (lb[2] - lb[0]) / (ob[2] - ob[0]);
-            if (label) {
+            set_num(vm, b, "_y", b->m.ty / 20 + dy);
+            // (its width changes about its own point, not its left edge)
+            if (lb[2] > lb[0] && ob[2] > ob[0]) set_num(vm, b, "_x", (lb[0] - (ob[0] - b->m.tx) * item_w[item] / 100) / 20);
+            if (label && lay->labels_apart) {   // on its button as Local Game's is on that
+                float l[4], ll[4];
+                field_box(tlocal, l);
+                field_box(label, ll);
+                set_num(vm, label, "_y", tlocal->m.ty / 20 + 57 * k);
+                set_num(vm, label, "_x", (label->m.tx + (l[0] + l[2] - ll[0] - ll[2]) / 2) / 20);
+            } else if (label) {
                 set_num(vm, label, "_y", label->m.ty / 20 + dy);
                 set_num(vm, label, "_x", label->m.tx / 20 + dx);
             }
@@ -488,10 +524,10 @@ AsMc *cc_menu_attach(AsVm *vm, float x, float y) {
     // larger, and in the bottom left corner: what's left of the panel, MENU_SCALE %, its
     // bottom-left corner a margin in from the screen's
     if (item_w[CC_MENU_OPTIONS] != 100) set_num(vm, opt, "_xscale", item_w[CC_MENU_OPTIONS]);
-    if (cc_menu_wifi && item_w[CC_MENU_WIFI] != 100) set_num(vm, panel_child(panel, 11), "_xscale", item_w[CC_MENU_WIFI]);
+    if (wifi && item_w[CC_MENU_WIFI] != 100) set_num(vm, wifi, "_xscale", item_w[CC_MENU_WIFI]);
     float bb[4] = {1e30f, 1e30f, -1e30f, -1e30f};
     for (int i = 0; i < CC_MENU_ITEMS; i++) {
-        AsMc *b = panel_child(panel, MENU_DEPTH[i]);
+        AsMc *b = panel_child(panel, lay->button[i]);
         if (!b || (i == CC_MENU_WIFI && !cc_menu_wifi)) continue;
         float ib[4];
         render_mc_bounds(b, b->m, ib);
@@ -509,7 +545,7 @@ AsMc *cc_menu_attach(AsVm *vm, float x, float y) {
         set_num(vm, panel, "_y", sh - margin - bb[3] / 20 * k);
     }
     for (int i = 0; i < CC_MENU_ITEMS; i++) {   // for cc_menu_highlight
-        AsMc *b = panel_child(panel, MENU_DEPTH[i]);
+        AsMc *b = panel_child(panel, lay->button[i]);
         if (b) item_x[i] = b->m.tx / 20;
     }
     return panel;
@@ -648,7 +684,7 @@ AsMc *cc_menu_fresh(AsVm *vm, AsMc *panel, int on) {
         for (int c = 1; c < 65536 && !cid; c++)
             if (m->chars[c].type == CHAR_SPRITE && m->chars[c].export && !strcmp(m->names[m->chars[c].export], "fresh"))
                 cid = c;
-        AsMc *local = panel_child(panel, 9);
+        AsMc *local = panel_child(panel, g_layout->button[CC_MENU_PLAY]);
         if (!cid || !local) return NULL;
         Mat id = {1, 0, 0, 1, 0, 0};
         st = as_mc_place_foreign(vm, panel, m, cid, id, "fresh", FRESH_DEPTH - 16384);
@@ -694,17 +730,6 @@ void cc_title_hide_backdrop(AsMc *mc) {
             if (b->kind == DISP_MC && b->mc) b->mc->visible = 0;
             else b->m.a = b->m.b = b->m.c = b->m.d = 0;
         }
-    }
-}
-
-// a text field's box in its parent (twips), through where it stands
-static void field_box(AsMc *f, float b[4]) {
-    if (f->text) {
-        const int32_t *r = f->text->bounds;
-        b[0] = f->m.a * r[0] + f->m.tx; b[2] = f->m.a * r[1] + f->m.tx;
-        b[1] = f->m.d * r[2] + f->m.ty; b[3] = f->m.d * r[3] + f->m.ty;
-    } else {
-        render_mc_bounds(f, f->m, b);
     }
 }
 
@@ -871,7 +896,7 @@ void cc_modemenu_tick(AsVm *vm, AsMc *menu) {
 // the power button's square, in the panel's twips: on the (hidden) Quit button's bottom-left
 // corner, a little taller than the buttons
 static int power_rect(AsMc *panel, float r[4]) {
-    AsMc *b = panel_child(panel, MENU_DEPTH[CC_MENU_QUIT]);
+    AsMc *b = panel_child(panel, g_layout->button[CC_MENU_QUIT]);
     if (!b) return 0;
     float bb[4];
     render_mc_bounds(b, b->m, bb);
@@ -889,7 +914,7 @@ static int hl_item;   // which button it is round
 // what to draw over the menu, and its matrix in the panel: the highlight's icon (its frame's
 // art won't go round every button, so cc_menu_power_button draws the glow)
 AsMc *cc_menu_highlight_clip(AsMc *panel, Mat *m) {
-    AsMc *hl = panel_child(panel, HIGHLIGHT_DEPTH);
+    AsMc *hl = panel_child(panel, g_layout->highlight);
     *m = (Mat){1, 0, 0, 1, 0, 0};
     if (!hl) return NULL;
     for (int i = 0; i < hl->ndisp; i++)
@@ -904,7 +929,7 @@ AsMc *cc_menu_highlight_clip(AsMc *panel, Mat *m) {
 void cc_menu_highlight(AsVm *vm, AsMc *panel, int item) {
     // the buttons keep their size; the chosen one glows (drawn, cc_menu_power_button) with the
     // accept button (Cross) on its bottom-right corner, as the newer menu shows the power button
-    AsMc *hl = panel_child(panel, HIGHLIGHT_DEPTH), *b = panel_child(panel, MENU_DEPTH[item]);
+    AsMc *hl = panel_child(panel, g_layout->highlight), *b = panel_child(panel, g_layout->button[item]);
     if (!hl || !b) return;
     hl_item = item;
     float r[4], pr[4], nb[4];
@@ -1011,7 +1036,7 @@ int cc_menu_power_button(AsMc *panel, Mat screen, CcVert *out, int max) {
         octagon(&t, x, y, size, cut, -size * 0.11f, 0, haze);
         octagon(&t, x, y, size, cut, -size * 0.06f, 0, ring);
     } else {   // the same glow round the chosen one of the others (drawn over them: a band)
-        AsMc *b = panel_child(panel, MENU_DEPTH[hl_item]);
+        AsMc *b = panel_child(panel, g_layout->button[hl_item]);
         float bb[4];
         if (b && (render_mc_bounds(b, b->m, bb), bb[2] > bb[0])) {
             float bx = m.a * bb[0] + m.c * bb[1] + m.tx, by = m.b * bb[0] + m.d * bb[1] + m.ty;
@@ -1060,7 +1085,7 @@ int cc_menu_power_button(AsMc *panel, Mat screen, CcVert *out, int max) {
 
 int cc_menu_beta_place(AsMc *panel, Mat screen, Mat *out) {
     if (!CC_BETA_STICKER || !cc_menu_wifi) return 0;
-    AsMc *b = panel_child(panel, MENU_DEPTH[CC_MENU_WIFI]);
+    AsMc *b = panel_child(panel, g_layout->button[CC_MENU_WIFI]);
     float bb[4];
     if (!b || !b->visible || (render_mc_bounds(b, b->m, bb), bb[2] <= bb[0])) return 0;
     Mat m = mat_mul(screen, mat_mul(panel->parent ? panel->parent->m : (Mat){1, 0, 0, 1, 0, 0}, panel->m));
