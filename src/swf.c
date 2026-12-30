@@ -258,9 +258,12 @@ static void flatten_quad(Pt p0, Pt c, Pt p1, PtVec *out) {
 // Per-style edge bucket for the current style table.
 typedef struct { EdgeVec edges; } Bucket;
 
+// Edges from the same point stay in the order they were drawn. Left to qsort, that order was
+// another on the Vita than on the PC, and with it the outline: what the PC had cut wasn't found.
 static int cmp_edge_key(const void *a, const void *b) {
-    int64_t x = ((const Edge *)a)->k0, y = ((const Edge *)b)->k0;
-    return x < y ? -1 : x > y;
+    const Edge *e = a, *f = b;
+    if (e->k0 != f->k0) return e->k0 < f->k0 ? -1 : 1;
+    return e->start < f->start ? -1 : e->start > f->start;
 }
 
 // Join edges into closed loops and append a ShapeFill.
@@ -822,6 +825,7 @@ int sprite_find_label(const Sprite *s, const char *name) {
 Movie *swf_load(const char *path, char *err, int errlen) {
     FILE *f = fopen(path, "rb");
     if (!f) { snprintf(err, errlen, "Can't open %s", path); return NULL; }
+    setvbuf(f, NULL, _IONBF, 0);   // it's read in one piece, not through the library's small buffer
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     fseek(f, 0, SEEK_SET);

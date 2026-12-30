@@ -466,5 +466,21 @@ Steam's files changed in 2026; the engine was made for the 2012 ones. What is di
   textures go with it (`swf_bitmap_gone`).
 Not faults: the title smoke's hard grey discs and level 13's darkness are drawn so in the game's files,
 and hosttest draws gradients in steps (one colour a triangle; the Vita blends them).
+
+## Shapes cut ahead, on the PC (2026-12-30)
+Cutting outlines into triangles (libtess2) was about 70% of a file's load (PC: 2.1 of 2.9 s for the
+14 files of a start, 0.26 s with them cut ahead). `tools/cut_shapes.sh GAME_DIR OUT` cuts them with this
+engine into OUT/<file>.cut (47 MB for all 137 files), which go to ux0:data/CastleCrashers/cut/.
+- `src/cut_file.c`: a fill is looked up by a 64-bit key of its outline, and its triangles' corners are
+  numbers of the outline's own points, so the meshes are the same to the bit. What isn't in the file (or no
+  file, or a damaged one: it has a checksum) is cut on the Vita as before. render.c cut_fill asks for it.
+- What changes the art before it's cut (buttons, the badge, repairs) is all in `cc_prepare_movie`, which
+  the Vita and the tool both call: a step added elsewhere would make its shapes miss.
+- Outlines must come out the same on both: edges from the same point keep the order they were drawn
+  (swf.c cmp_edge_key). qsort's own order for them differs between newlib and glibc; 4% of the fills missed.
+- log.txt has, for every file: `at N ms: read in N ms, cut in N ms (N ahead, N here)`. "here" should be 0.
+- What is left is reading (parse_timeline, parse_records). Vita3K's times say nothing exact: they swing
+  threefold with what else the PC is doing.
+
 Tests: `tests/run.sh [GAME_DIR]` builds the engine and hosttest in build/host and runs them;
 GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own files.

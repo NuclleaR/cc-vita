@@ -53,6 +53,16 @@ python tools/convert_audio.py --data "<your copy>/data" --out <folder>
 
 This writes `<folder>/sfx/` and `<folder>/music/`, 466 MP3 files in all, keeping each file's name. Copy both folders to the Vita in the next step. The 17 `PBP_*.mp3` files aren't used yet, so you can leave them out.
 
+#### Cut the shapes ahead (optional, for shorter loading)
+
+The game's art is outlines, and cutting them into triangles is most of the time a file takes to load. The PC can do it once instead of the Vita at every start. On Linux or WSL, with gcc and zlib, from this repository:
+
+```
+tools/cut_shapes.sh <folder with game/ and levels/> <folder>/cut
+```
+
+Copy `cut/` (about 47 MB) to the Vita in the next step. Without it, or without a file in it, the Vita cuts the shapes itself and everything looks the same. Make it again if the game's files change.
+
 ### 3. Copy the data to the Vita
 
 1. Connect the Vita to the PC. You can use VitaShell's FTP server (press Select in VitaShell, then connect an FTP client such as FileZilla or WinSCP to the address it shows, with no login), or its USB mode. Keep the Vita awake while copying.
@@ -69,6 +79,7 @@ ux0:data/CastleCrashers/
 ├── fonts/synjUnicode_20_0.dds
 ├── sfx/*.mp3
 ├── music/*.mp3
+├── cut/*.cut              (optional: shorter loading)
 ├── strings_en.txt
 └── strings_help_en.txt
 ```

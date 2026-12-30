@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 
+#include "cut_file.h"
 #include "swf.h"
 
 // Same layout as vita2d_color_vertex. colour is 0xAABBGGRR.
@@ -100,6 +101,7 @@ void render_shape(Shape *s, Mat mtx, CXform cx, DrawList *out);   // one shape (
 void render_bitmap_fill(const BitmapFill *bf, Mat mtx, CXform cx, DrawList *out);   // one textured mesh
 extern int (*render_thread_slot)(void);   // 0/1: the tessellator for the calling thread (NULL: one)
 void render_tessellate_all(Movie *m);   // optional warm-up so the first frames don't stall
+void render_tessellate_cut(Movie *m, CutFile *cut);   // the same, with what's cut ahead (or NULL); a new one is filled
 const float *render_shape_bounds(Shape *s);   // min x, min y, max x, max y in twips (tessellates if needed)
 
 // Masks for callers that walk their own display list (the ActionScript runtime):

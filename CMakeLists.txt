@@ -27,6 +27,7 @@ add_executable(${PROJECT_NAME}
   ${APP_SOURCES}
   src/swf.c
   src/render.c
+  src/cut_file.c
   third_party/libtess2/Source/bucketalloc.c
   third_party/libtess2/Source/dict.c
   third_party/libtess2/Source/geom.c

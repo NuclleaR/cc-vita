@@ -18,6 +18,7 @@
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
 #include <psp2/touch.h>
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -577,17 +578,42 @@ static int find_file(const char *base, char *path, size_t n, int *is_level) {
     return 0;
 }
 
+// what the last load took, for the log (never two at once)
+static struct { unsigned read_ms, cut_ms; int cut, found, missing; } g_took;
+
+static unsigned since_ms(SceUInt64 from) { return (unsigned)((sceKernelGetProcessTimeWide() - from) / 1000); }
+
+// the file's shapes cut into triangles on the PC (cut_file.h), or NULL
+static CutFile *cut_for(const char *path) {
+    char cut[256];
+    const char *base = strrchr(path, '/');
+    snprintf(cut, sizeof cut, "%s", base ? base + 1 : path);
+    char *dot = strrchr(cut, '.');
+    if (dot) *dot = 0;
+    for (char *c = cut; *c; c++) *c = tolower((unsigned char)*c);
+    char full[300];
+    snprintf(full, sizeof full, DATA_DIR "cut/%s.cut", cut);
+    return cut_read(full);
+}
+
 // the CPU side of a load: parse, repair, PlayStation buttons, tessellate (no GPU work but the
 // bitmaps' textures, which swf_bitmap_loaded makes as they are decoded)
 static Movie *prepare_movie(const char *path, int is_level, char *err, size_t n) {
+    memset(&g_took, 0, sizeof g_took);
+    SceUInt64 from = sceKernelGetProcessTimeWide();
     Movie *m = swf_load(path, err, n);
     if (!m) return NULL;
-    m->is_level = is_level;
-    cc_repair_level(m);
-    cc_buttons_playstation(m, CC_BTN_STYLE_GREY);   // the game's button art as PlayStation buttons
-    cc_menu_vita_badge(m);                              // "Vita Edition" on the title
-    if (CC_BETA_STICKER) cc_menu_beta_sticker_build(m);  // and "BETA" on Multiplayer
-    render_tessellate_all(m);
+    cc_prepare_movie(m, is_level);
+    g_took.read_ms = since_ms(from);
+    from = sceKernelGetProcessTimeWide();
+    CutFile *cut = cut_for(path);
+    render_tessellate_cut(m, cut);
+    if (cut) {
+        g_took.cut = 1;
+        cut_counts(cut, &g_took.found, &g_took.missing);
+        cut_free(cut);
+    }
+    g_took.cut_ms = since_ms(from);
     return m;
 }
 
@@ -595,6 +621,9 @@ static Movie *prepare_movie(const char *path, int is_level, char *err, size_t n)
 static Movie *register_movie(const char *base, const char *path, Movie *m) {
     log_line("load %s%s (heap %u KB used)", path, m->truncated ? " (cut short)" : "",
              (unsigned)(mallinfo().uordblks >> 10));
+    char ahead[64] = "all here";
+    if (g_took.cut) snprintf(ahead, sizeof ahead, "%d ahead, %d here", g_took.found, g_took.missing);
+    log_line("  at %u ms: read in %u ms, cut in %u ms (%s)", since_ms(0), g_took.read_ms, g_took.cut_ms, ahead);
     log_flush();   // loads and frees go to the writer at once: a crash right after keeps them
     Meshes *ms = &g_movies[g_nmovies].gpu;
     ms->n = 0;

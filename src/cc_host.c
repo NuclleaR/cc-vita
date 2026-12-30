@@ -2,6 +2,7 @@
 // They are found by running the scripts and logging what's missing; each one is
 // worked out from how the scripts use it.
 #include "cc_host.h"
+#include "cc_buttons.h"
 #include "custom_char.h"
 #include "paint_jr.h"
 #include "custom_animal.h"
@@ -759,6 +760,14 @@ static int sprite_holds(const Movie *m, const Sprite *s, const char *inner) {
 }
 
 static int cc_repair_cut_short(Movie *m);
+
+void cc_prepare_movie(Movie *m, int is_level) {
+    m->is_level = is_level;
+    cc_repair_level(m);
+    cc_buttons_playstation(m, CC_BTN_STYLE_GREY);   // the game's button art as PlayStation buttons
+    cc_menu_vita_badge(m);                              // "Vita Edition" on the title
+    if (CC_BETA_STICKER) cc_menu_beta_sticker_build(m);  // and "BETA" on Multiplayer
+}
 
 int cc_repair_level(Movie *m) {
     if (cc_repair_cut_short(m)) return 1;
