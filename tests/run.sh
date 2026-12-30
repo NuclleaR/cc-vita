@@ -28,4 +28,16 @@ for t in tests/*_test.c; do
     echo "== $name"
     "$out/$name" "$@" || failed=1
 done
+
+# The LiveArea page; its art too, where there are game files and Python has Pillow and NumPy
+# (uv run --with pillow --with numpy tests/run.sh GAME_DIR)
+echo "== livearea_test"
+art=()
+if [ $# -gt 0 ] && python3 -c 'import numpy, PIL' 2>/dev/null; then
+    rm -rf "$out/livearea"
+    HOSTTEST=$out/hosttest tools/livearea/make_livearea.sh "$1" "$1/fonts" "$out/livearea" && art=("$out/livearea") || failed=1
+else
+    echo "(the art is left out: it needs GAME_DIR, Pillow and NumPy)"
+fi
+python3 tests/livearea_test.py "${art[@]}" || failed=1
 exit "$failed"

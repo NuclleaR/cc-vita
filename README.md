@@ -139,7 +139,7 @@ This builds `cc_vita.vpk`.
 
 ### LiveArea art
 
-The bubble and LiveArea art are made from the game's art, so they stay out of the repository. `tools/livearea/make_livearea.sh GAME_DIR FONTS_DIR OUT` renders them from your game files, then `cmake -DLIVEAREA_DIR=OUT ..` puts them in the VPK. A build without them gets the default LiveArea.
+The bubble and LiveArea art are made from the game's art, so they stay out of the repository. `tools/livearea/make_livearea.sh GAME_DIR FONTS_DIR OUT` renders them from your game files, then `cmake -DLIVEAREA_DIR=OUT ..` puts them in the VPK. The script needs Python with Pillow and NumPy. The game starts from the system's own gate, the framed picture with the blue Start button. A build without the art gets the default LiveArea.
 
 ## Desktop harness
 

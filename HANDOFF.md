@@ -35,8 +35,12 @@ VitaSDK in WSL; `cmake .. && make` in build/. Vita: ux0:data/CastleCrashers/{gam
 music}/, strings_en.txt, strings_vita_en.txt, strings_help_en.txt (Help & Options' words:
 `tools/extract_help.py --exe castle.exe --out strings_help_en.txt`), settings.txt (volumes, "buttons =" remap from the Controls page: cc_bind), save.dat. VPK to ux0:downloads via VitaShell FTP.
 LiveArea: `tools/livearea/make_livearea.sh GAME_DIR FONTS_DIR OUT` renders the art from the game
-files (title scene, logo + Vita Edition badge, The Behemoth bird, Orange Knight icon; layout and
-template.xml copied from Jah's Punch Quest port), then `cmake -DLIVEAREA_DIR=OUT`. PNGs never in git.
+files (title scene, logo, The Behemoth bird, a knight's head for the icon), then `cmake
+-DLIVEAREA_DIR=OUT`. PNGs never in git. The game starts from the system's own gate (template.xml, style
+a1): the Vita draws its frame and the blue Start button (in the console's language) over startup.png,
+280x158, at about x 70-210, y 117-150 of it. It used to be a picture of the logo that started the game
+when touched, and players didn't see it was a button. The 2026 build's MENU.swf has no painted scene:
+there the background is MENU_VIGNETTES.swf's beach ball match. `tests/livearea_test.py [ART or VPK]`.
 
 ## Facts that cost time (read before debugging)
 - Levels use a custom tag 148 for invisible trigger/hit boxes (id, s32 rect, 64x64 pixels).
