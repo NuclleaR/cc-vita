@@ -122,6 +122,31 @@ static void standing_still(void) {
     bench_end(&b);
 }
 
+// The game's loop on a Vita with nothing to do: it looks at the clock after each refresh of the screen,
+// some hundredths of a millisecond late, and plays a tick when one is due.
+static void in_step(void) {
+    enum { REFRESH = 16683, TICK = 1000000 / 30 };   // microseconds: 59.94 a second
+    uint64_t gathered = 0, before = 0, shown = 0;
+    uint32_t luck = 1;
+    int ticks = 0, late = 0, most = 0;
+    for (int i = 1; ticks < 900; i++) {
+        luck = luck * 1103515245 + 12345;
+        const uint64_t now = (uint64_t)i * REFRESH + (luck >> 16) % 80 + (i > 600 ? 200000 : 0);   // one takes 200 ms
+        gathered = bench_due(gathered + now - before, TICK);
+        before = now;
+        int here = 0;
+        for (; gathered >= TICK; gathered -= TICK) here++;
+        if (here > most) most = here;
+        if (!here) continue;
+        ticks += here;
+        late += shown && now - shown > 45000;
+        shown = now;
+    }
+    printf("      %d of 900 ticks late\n", late);
+    check("with nothing to do a tick comes every second refresh", late <= 2);
+    check("and after a slow picture there is one tick, not two", most == 1);
+}
+
 // ---- the parts of a picture ----
 
 static void the_parts(void) {
@@ -307,6 +332,7 @@ int main(int argc, char **argv) {
     the_report();
     a_level_left();
     standing_still();
+    in_step();
     the_parts();
     if (argc > 1) in_the_game(argv[1]);
     if (g_failed) printf("%d failed\n", g_failed);

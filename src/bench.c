@@ -135,6 +135,13 @@ void bench_tick(Bench *b, AsVm *vm, const char *in) {
     }
 }
 
+uint64_t bench_due(uint64_t gathered, uint64_t tick) {
+    // (Cut to a tick, nothing was ever over: two refreshes of the screen are 33.37 ms, a tick is 33.33,
+    // and a clock read some hundredths early made the picture wait for a third.)
+    const uint64_t most = tick + tick / 2;
+    return gathered > most ? most : gathered;
+}
+
 int bench_wants_gpu(const Bench *b) {
     return (b->state == BENCH_PLAYING || b->state == BENCH_PLAYED) && b->tick > b->npictures && b->tick % 100 >= GPU_FROM;
 }

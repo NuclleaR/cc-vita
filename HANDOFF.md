@@ -560,8 +560,9 @@ GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own fi
   the points of such a picture stay in the heap till it is settled: reading video memory is slow.
 - It is so on 26 of the 60 levels, only skies. One picture of each, smoothed as the GPU does, before
   and after: at most 7 of 255 off, but for 1114 points of level 25 (up to 23) and 77 of level 34.
-- What the GPU takes with it on a real Vita is not known yet. Next, if it isn't enough: these textures
-  are in rows (linear); the 3DS has them in tiles, on the Vita that is sceGxmTextureInitSwizzled.
+- With it, on the same Vita: level 11 13.5 ms, level 7 18.7, level 9 14.4 as before. All three have
+  time to spare now. (Should pictures be slow again: these textures are in rows, linear; the 3DS has
+  them in tiles, on the Vita that is sceGxmTextureInitSwizzled.)
 - 960 / stage_w is 1 in whole numbers: a test drew the game at 848 across and had other sizes.
 
 ## CC Bench (2026-12-31)
@@ -583,5 +584,7 @@ GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own fi
   title, from meshes already freed (render_begin at the end of intro_screen now). In Vita3K such a
   picture takes 24 s; with a card as fast as the PC's it never happens, so a delay in bg_thread is
   needed to see it. bench presses on only once a screen's files are read.
+- Its first three reports have 50 ms pictures with nothing slow in them, 28 a second instead of 30:
+  the bench's own doing, it threw away what was over of each tick (bench_due).
 - Its log is bench_log.txt; the save, achievements, settings and log.txt are not written.
 - Tests: bench_test.c (with GAME_DIR it plays levels 11, 9 and 7 on the PC, twice the same).

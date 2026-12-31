@@ -69,6 +69,10 @@ double bench_time_ms(AsVm *vm);
 // After each tick. in: the file of the level or map that is on, NULL in the menus and while loading.
 void bench_tick(Bench *b, AsVm *vm, const char *in);
 
+// The time that is due for ticks, of what has gathered: at most one tick a picture, however slow the
+// one before was. What is over goes to the next.
+uint64_t bench_due(uint64_t gathered, uint64_t tick);
+
 // Whether the coming picture's GPU time is to be measured. The CPU then waits for it, so that
 // picture's other times don't count.
 int bench_wants_gpu(const Bench *b);

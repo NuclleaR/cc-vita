@@ -2794,7 +2794,7 @@ new_game:   // the title again after Exit to Main Menu
         acc += now - prev;
         prev = now;
         if (acc > 2 * tick_us) acc = 2 * tick_us;
-        if (BENCH && acc > tick_us) acc = tick_us;   // a picture of every tick, however slow
+        if (BENCH) acc = bench_due(acc, tick_us);   // a picture of every tick, however slow
         if (pause.open && !g_netgame) acc = 0;  // the game stands still under the menu (not in a Wi-Fi game)
 #ifdef CC_NET
         if (g_netgame) {
