@@ -17,7 +17,9 @@ typedef struct {
     int n;
 } Table;
 
-static Table g_strings;   // loaded strings
+static Table g_strings;       // loaded strings
+static Table g_translation;   // the ones over them
+static int g_translated;      // while this is set
 
 static uint32_t hash_str(const char *s) {
     uint32_t h = 2166136261u;   // FNV-1a
@@ -92,7 +94,7 @@ static char *unescape(const char *s, int len) {
     return d;
 }
 
-static int load_mem(const char *text, int len) {
+static int load_mem(Table *t, const char *text, int len) {
     int count = 0;
     const char *p = text, *end = text + len;
     if (len >= 3 && !memcmp(p, "\xEF\xBB\xBF", 3)) p += 3;
@@ -101,6 +103,16 @@ static int load_mem(const char *text, int len) {
         if (!eol) eol = end;
         const char *a = p, *b = eol;
         p = eol + 1;
+        const char *d = a;
+        while (d < b && *d >= '0' && *d <= '9') d++;
+        if (d > a && d < b && *d == '\t') {   // a number, a tab and the text as it is
+            if (b[-1] == '\r') b--;
+            char *key = dup_str(a, (int)(d - a)), *val = dup_str(d + 1, (int)(b - d - 1));
+            if (!key || !val) { free(key); free(val); continue; }
+            table_put(t, key, val);
+            count++;
+            continue;
+        }
         while (a < b && is_space(*a)) a++;
         if (a == b || *a == '#') continue;
         const char *eq = memchr(a, '=', b - a);
@@ -114,13 +126,13 @@ static int load_mem(const char *text, int len) {
         char *key = dup_str(a, (int)(ke - a));
         char *val = unescape(v, (int)(b - v));
         if (!key || !val) { free(key); free(val); continue; }
-        table_put(&g_strings, key, val);
+        table_put(t, key, val);
         count++;
     }
     return count;
 }
 
-int strtab_load(const char *path) {
+static int load_file(Table *t, const char *path) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
     fseek(f, 0, SEEK_END);
@@ -130,15 +142,26 @@ int strtab_load(const char *path) {
     if (!buf) { fclose(f); return -1; }
     long got = (long)fread(buf, 1, len, f);
     fclose(f);
-    int n = load_mem(buf, (int)got);
+    int n = load_mem(t, buf, (int)got);
     free(buf);
     return n;
 }
 
+int strtab_load(const char *path) { return load_file(&g_strings, path); }
+int strtab_load_translation(const char *path) { return load_file(&g_translation, path); }
+int strtab_has_translation(void) { return g_translation.n > 0; }
+void strtab_translate(int on) { g_translated = on; }
+
 const char *strtab_get(const char *key) {
     if (!key || !*key) return NULL;
-    Entry *e = table_find(&g_strings, key);
+    Entry *e = g_translated ? table_find(&g_translation, key) : NULL;
+    if (!e) e = table_find(&g_strings, key);
     return e ? e->val : NULL;
+}
+
+const char *strtab_say(const char *key, const char *otherwise) {
+    const char *s = strtab_get(key);
+    return s ? s : otherwise;
 }
 
 const char *strtab_number(int number) {

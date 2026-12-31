@@ -9,8 +9,14 @@
 // value that must start or end with one).
 // A UTF-8 byte-order mark at the start of the file is skipped.
 //
+// Or, for the game's numbered text: the number, a tab and the text just as it
+// is, its spaces too.
+//
 // Files loaded later override earlier ones key by key, so load the game's
 // strings first and the Vita overrides after them.
+//
+// A translation lies over all that: while it is on, its texts come first, and
+// what it doesn't have is in English.
 #ifndef STRTAB_H
 #define STRTAB_H
 
@@ -19,8 +25,17 @@
 // it just means fewer strings).
 int strtab_load(const char *path);
 
-// The value for a key, or NULL if there isn't one.
+// The same into the translation, which is off until strtab_translate(1).
+int strtab_load_translation(const char *path);
+int strtab_has_translation(void);
+void strtab_translate(int on);
+
+// The value for a key, or NULL if there isn't one. It stays there when the
+// language changes.
 const char *strtab_get(const char *key);
+
+// The same, or `otherwise` if there isn't one.
+const char *strtab_say(const char *key, const char *otherwise);
 
 // The game's own text by number: its scripts set TextField.ntext = 742 and
 // castle.exe shows string 742. Files made by tools/extract_strings.py use the

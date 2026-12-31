@@ -100,8 +100,8 @@ void as_render_set_font(const HostFont *hf) { g_host_font = hf; }
 
 static float tf_advance(const TextFont *t, int code) {
     if (t->hf) {
-        const HostGlyph *g = code < 256 ? &t->hf->glyphs[code] : NULL;
-        return (g && g->present ? g->advance : t->hf->size * 0.3f) * t->k;
+        const HostGlyph *g = hostfont_glyph(t->hf, code);
+        return (g ? g->advance : t->hf->size * 0.3f) * t->k;
     }
     return glyph_advance(t->f, font_glyph(t->f, code), t->k);
 }
@@ -118,8 +118,8 @@ static void draw_line(const TextFont *t, const char *s, const char *end, float x
     while (s < end) {
         int code = utf8_next(&s);
         if (t->hf) {
-            const HostGlyph *g = code < 256 ? &t->hf->glyphs[code] : NULL;
-            if (g && g->present && g->box.mesh.nverts) {
+            const HostGlyph *g = hostfont_glyph(t->hf, code);
+            if (g && g->box.mesh.nverts) {
                 Mat gm = {t->k, 0, 0, t->k, x, top};
                 render_bitmap_fill(&g->box, mat_mul(m, gm), cx, out);
             }

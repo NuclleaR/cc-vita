@@ -19,6 +19,7 @@ game's own ActionScript 1 from the user's PC copy on a small AVM1 engine written
 - `src/swf.c, render.c` – SWF parser (shapes, sprites, fonts, lossless bitmaps, tag 148 trigger
   boxes), tessellation, draw lists.
 - `src/hostfont.c, strtab.c` – BMFont atlas; text table by ntext number (strings_en.txt, not in git).
+- `src/language.c` – which language the texts are in; the Ukrainian ones are data/text/*.txt.
 - `src/audio.c` – mpg123 mixer: sfx/<linkage>.mp3, music/<name>.mp3.
 - `src/main.c` – Vita app: loader, renderer, pad mapping, pause menu, overlay (SELECT+UP).
 - `src/pause_menu.c, help_book.c, audio.c, trophies.c` (trophies opt-in, -DCC_TROPHIES=ON, on hold).
@@ -489,3 +490,31 @@ engine into OUT/<file>.cut (47 MB for all 137 files), which go to ux0:data/Castl
 
 Tests: `tests/run.sh [GAME_DIR]` builds the engine and hosttest in build/host and runs them;
 GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own files.
+
+## Bigger menus, Ukrainian, Settings' Language (2026-12-30)
+- The menus' words are larger than castle.exe's (its sizes are for a television): pause_menu.c's
+  TITLE_TEXT / LINE_TEXT / PROMPT_TEXT; help_book.c's pages are in dark ink (white was pale on the
+  olive page), the chosen row yellow on a band of that ink, Settings' rows as large as fit
+  (they shrink when a row is added), Achievements on two pages (L/R or left/right).
+- strtab.c has two tables: the player's copy's English and a translation over it
+  (strtab_translate). strtab_say(key, english) is for the app's own words: anything not translated
+  is in English. A translation file has `number<TAB>text` (the game's, by ntext) or `key = value`.
+- language.c: cc_language_set(vm, lang) also re-tells the fields that show their number's text now,
+  so Settings switches the menu under it at once. settings.txt: `language = en` or `uk`.
+- Words a script of the game's writes itself (no ntext), as the title menu's buttons: give the field
+  a key with cc_language_field after that script has run (cc_menu_attach drains first, and makes
+  them MENU_WORDS times larger).
+- Walking the menus in the emulator: they read the buttons once a frame, so a short press gets lost
+  when the PC is busy. Hold the buttons longer.
+- What net.c, lobby.c and upnp.c say went wrong stays English there (the log, other Vitas);
+  cc_language_net knows the messages by how they begin. A new message needs a line in its table and
+  in data/text/uk_vita.txt: tests/test_translation.py says so.
+- Letters: the game's font has only its own; tools/draw_letters.py draws the Ukrainian ones it lacks from
+  data/font/uk.txt (strokes, no picture of the game's) into letters.bin; the ones that look like a
+  Latin letter only name it. hostfont.c puts both on one 1024-wide texture. The build puts
+  letters.bin and data/text/*.txt in the VPK (app0:).
+- data/font/uk.txt, data/text/uk.txt and draw_letters.py began as the Castle-Crashers-3DS project's.
+- Tests: `tests/run.sh [GAME_DIR]` (text_test.c: tables, letters, switching, the size of every menu's
+  words and that they stay on the page, in both languages; test_translation.py; test_draw_letters.py).
+- hosttest: CC_LANGUAGE=uk (run from the repository), CC_LETTERS=letters.bin (tests/run.sh makes
+  build/host/letters.bin), CC_STRINGS takes several files with commas between.
