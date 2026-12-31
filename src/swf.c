@@ -258,9 +258,12 @@ static void flatten_quad(Pt p0, Pt c, Pt p1, PtVec *out) {
 // Per-style edge bucket for the current style table.
 typedef struct { EdgeVec edges; } Bucket;
 
+// Edges from the same point stay in the order they were drawn. Left to qsort, that order was
+// another on the Vita than on the PC, and with it the outline: what the PC had cut wasn't found.
 static int cmp_edge_key(const void *a, const void *b) {
-    int64_t x = ((const Edge *)a)->k0, y = ((const Edge *)b)->k0;
-    return x < y ? -1 : x > y;
+    const Edge *e = a, *f = b;
+    if (e->k0 != f->k0) return e->k0 < f->k0 ? -1 : 1;
+    return e->start < f->start ? -1 : e->start > f->start;
 }
 
 // Join edges into closed loops and append a ShapeFill.
@@ -465,6 +468,7 @@ static Font *parse_font(const uint8_t *d, size_t len, size_t pos, size_t end, in
 }
 
 void (*swf_bitmap_loaded)(Bitmap *bm);
+void (*swf_bitmap_gone)(Bitmap *bm);
 
 // DefineBitsLossless (20) / DefineBitsLossless2 (36).
 static Bitmap *parse_lossless(const uint8_t *d, size_t body, size_t len, int code) {
@@ -513,6 +517,57 @@ static Bitmap *parse_lossless(const uint8_t *d, size_t body, size_t len, int cod
     if (rgba != raw) free(raw);
     if (swf_bitmap_loaded) swf_bitmap_loaded(bm);
     return bm;
+}
+
+static uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+// The picture inside a tag 148 body (d[0..len), its box included): a header that starts with
+// "LXIP" somewhere behind the box (aligned in the file), then rows of straight RGBA, the first
+// at the top. Header words: 4 and 5 the size, 9 where the pixels start. Some have a few bytes
+// more behind the pixels. NULL if there is none, or nothing to see in it.
+static Bitmap *parse_picture(const uint8_t *d, size_t len, uint16_t id) {
+    size_t at = 20;
+    while (at + 64 <= len && memcmp(d + at, "LXIP", 4)) at++;
+    if (at + 64 > len) return NULL;
+    uint32_t w = le32(d + at + 16), h = le32(d + at + 20), start = le32(d + at + 36);
+    if (!w || !h || w > 4096 || h > 4096 || start > len - at || (size_t)w * h * 4 > len - at - start) return NULL;
+    const uint8_t *px = d + at + start;
+    size_t n = (size_t)w * h, clear = 0, full = 0;
+    while (clear < n && !px[clear * 4 + 3]) clear++;
+    if (clear == n) return NULL;
+    for (size_t i = 0; i < n; i++) full += px[i * 4 + 3] > 250;
+    Bitmap *bm = calloc(1, sizeof(Bitmap));
+    uint8_t *rgba = bm ? malloc(n * 4) : NULL;
+    if (!rgba) { free(bm); return NULL; }
+    memcpy(rgba, px, n * 4);
+    bm->opaque = full >= n - n / 100;
+    bm->id = id;
+    bm->w = (int)w;
+    bm->h = (int)h;
+    bm->rgba = rgba;
+    if (swf_bitmap_loaded) swf_bitmap_loaded(bm);
+    return bm;
+}
+
+// The picture of a tag 148 as a bitmap fill of its whole box.
+static void set_picture(Shape *s, Bitmap *bm) {
+    static const float corner[6][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 0}, {1, 1}, {0, 1}};
+    if (!bm) return;
+    s->picture = bm;
+    s->nbfills = 1;
+    s->bfills = calloc(1, sizeof(BitmapFill));
+    BitmapFill *bf = s->bfills;
+    bf->bitmap = bm;
+    bf->clip = bf->smooth = 1;
+    bf->mesh.nverts = 6;
+    bf->mesh.xy = malloc(sizeof(float) * 12);
+    bf->mesh.uv = malloc(sizeof(float) * 12);
+    for (int i = 0; i < 6; i++)
+        for (int k = 0; k < 2; k++) {
+            bf->mesh.uv[i * 2 + k] = corner[i][k];
+            bf->mesh.xy[i * 2 + k] = corner[i][k] ? s->box[2 + k] : s->box[k];
+        }
+    memcpy(bf->mesh.bounds, s->box, sizeof s->box);
 }
 
 static void resolve_fills(Movie *m, Shape *s) {
@@ -770,6 +825,7 @@ int sprite_find_label(const Sprite *s, const char *name) {
 Movie *swf_load(const char *path, char *err, int errlen) {
     FILE *f = fopen(path, "rb");
     if (!f) { snprintf(err, errlen, "Can't open %s", path); return NULL; }
+    setvbuf(f, NULL, _IONBF, 0);   // it's read in one piece, not through the library's small buffer
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     fseek(f, 0, SEEK_SET);
@@ -812,10 +868,11 @@ Movie *swf_load(const char *path, char *err, int errlen) {
             m->chars[s->id].type = CHAR_SHAPE;
             m->chars[s->id].ptr = s;
         } else if (code == 148 && l >= 20) {
-            // The game's own tag for the invisible boxes levels use as trigger and hit
-            // areas (hitzone, zone, ripoff): u32 id, then xmin, xmax, ymin, ymax as s32
-            // twips, then pixel data we don't need. Scripts read the box via _width,
-            // _height and hitTest, so it must count toward a clip's bounds.
+            // The game's own tag: u32 id, then xmin, xmax, ymin, ymax as s32 twips, then a
+            // picture. The boxes levels use as trigger and hit areas (hitzone, zone, ripoff)
+            // are made of it, and in the 2026 build the skies, the smoke of level 11 and
+            // parts of the title too. Scripts read the box via _width, _height and hitTest,
+            // so it must count toward a clip's bounds.
             const uint8_t *q = d + body;
             uint16_t id = q[0] | (q[1] << 8);
             int32_t r[4];
@@ -827,6 +884,7 @@ Movie *swf_load(const char *path, char *err, int errlen) {
                 s->has_box = 1;
                 s->box[0] = (float)r[0]; s->box[1] = (float)r[2];
                 s->box[2] = (float)r[1]; s->box[3] = (float)r[3];
+                set_picture(s, parse_picture(q, l < len - body ? l : len - body, id));
                 m->chars[id].type = CHAR_SHAPE;
                 m->chars[id].ptr = s;
             }
@@ -909,8 +967,15 @@ static void free_sprite(Sprite *s) {
     free(s->actions);
 }
 
+static void free_bitmap(Bitmap *bm) {
+    if (swf_bitmap_gone) swf_bitmap_gone(bm);
+    free(bm->rgba);
+    free(bm);
+}
+
 static void free_shape(Shape *s) {
     if (!s) return;
+    if (s->picture) free_bitmap(s->picture);
     for (int k = 0; k < s->nfills; k++) { free(s->fills[k].pts); free(s->fills[k].loop_start); }
     for (int k = 0; k < s->nlines; k++) { free(s->lines[k].pts); free(s->lines[k].poly_start); }
     free(s->fills); free(s->lines); free(s->mesh.xy); free(s->mesh.rgba);
@@ -925,9 +990,7 @@ void swf_free(Movie *m) {
         if (m->chars[i].type == CHAR_SHAPE) {
             free_shape(m->chars[i].ptr);
         } else if (m->chars[i].type == CHAR_BITMAP) {
-            Bitmap *bm = m->chars[i].ptr;   // the platform frees bm->tex first
-            free(bm->rgba);
-            free(bm);
+            free_bitmap(m->chars[i].ptr);
         } else if (m->chars[i].type == CHAR_FONT) {
             Font *f = m->chars[i].ptr;
             for (int k = 0; k < f->nglyphs; k++) free_shape(f->glyphs[k]);

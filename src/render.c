@@ -16,12 +16,16 @@ typedef struct {
     int n, cap;
 } MeshBuf;
 
+static void mesh_room(MeshBuf *mb, int more) {
+    if (mb->n + more <= mb->cap) return;
+    mb->cap = mb->cap ? mb->cap * 2 : 64;
+    if (mb->cap < mb->n + more) mb->cap = mb->n + more;
+    mb->xy = realloc(mb->xy, sizeof(float) * 2 * mb->cap);
+    mb->rgba = realloc(mb->rgba, 4 * mb->cap);
+}
+
 static void mesh_push(MeshBuf *mb, float x, float y, const uint8_t c[4]) {
-    if (mb->n == mb->cap) {
-        mb->cap = mb->cap ? mb->cap * 2 : 64;
-        mb->xy = realloc(mb->xy, sizeof(float) * 2 * mb->cap);
-        mb->rgba = realloc(mb->rgba, 4 * mb->cap);
-    }
+    mesh_room(mb, 1);
     mb->xy[mb->n * 2] = x;
     mb->xy[mb->n * 2 + 1] = y;
     memcpy(mb->rgba + mb->n * 4, c, 4);
@@ -81,28 +85,65 @@ static void gradient_tri(const FillStyle *f, const float *t, float lim, int dept
     }
 }
 
-static void tessellate_fill(TESStesselator *tess, const ShapeFill *sf, MeshBuf *mb) {
+// What cuts outlines into triangles: one for each thread (files also load on a second one),
+// render_thread_slot says which.
+typedef struct {
+    TESStesselator *tess;
+    float *tris;               // the last fill's: x,y of three corners each
+    int cap;                   // floats
+} Cutter;
+int (*render_thread_slot)(void);
+static Cutter g_cutters[2];
+
+// A fill's outline as triangles in c->tris; returns how many. cut (or NULL) has them ready, or
+// takes them (cut_new).
+static int cut_fill(Cutter *c, const ShapeFill *sf, CutFile *cut) {
+    if (cut && !cut_is_new(cut)) {
+        int n = cut_find(cut, sf, &c->tris, &c->cap);
+        if (n >= 0) return n;
+    }
+    if (!c->tess) c->tess = tessNewTess(NULL);
     for (int l = 0; l < sf->nloops; l++) {
         int s = sf->loop_start[l], e = sf->loop_start[l + 1];
-        if (e - s >= 3) tessAddContour(tess, 2, sf->pts + s * 2, sizeof(float) * 2, e - s);
+        if (e - s >= 3) tessAddContour(c->tess, 2, sf->pts + s * 2, sizeof(float) * 2, e - s);
     }
-    if (!tessTesselate(tess, TESS_WINDING_ODD, TESS_POLYGONS, 3, 2, NULL)) return;
-    const float *verts = tessGetVertices(tess);
-    const TESSindex *elems = tessGetElements(tess);
-    int ne = tessGetElementCount(tess);
+    int n = 0;
+    if (tessTesselate(c->tess, TESS_WINDING_ODD, TESS_POLYGONS, 3, 2, NULL)) {
+        const float *verts = tessGetVertices(c->tess);
+        const TESSindex *elems = tessGetElements(c->tess);
+        int ne = tessGetElementCount(c->tess);
+        if (ne * 6 > c->cap) {
+            c->cap = ne * 6;
+            free(c->tris);
+            c->tris = malloc(sizeof(float) * c->cap);
+        }
+        for (int i = 0; i < ne; i++) {
+            const TESSindex *tri = &elems[i * 3];
+            if (tri[0] == TESS_UNDEF || tri[1] == TESS_UNDEF || tri[2] == TESS_UNDEF) continue;
+            for (int k = 0; k < 3; k++) memcpy(c->tris + n * 6 + k * 2, verts + tri[k] * 2, sizeof(float) * 2);
+            n++;
+        }
+    }
+    if (cut && cut_is_new(cut)) cut_add(cut, sf, c->tris, n);
+    return n;
+}
+
+static void tessellate_fill(Cutter *c, const ShapeFill *sf, CutFile *cut, MeshBuf *mb) {
+    const int n = cut_fill(c, sf, cut);
     int grad = sf->style.type == FILL_LINEAR || sf->style.type == FILL_RADIAL;
     // Colours are per vertex, so a gradient across a big triangle needs smaller ones: a
     // radial vignette over a plain rectangle (Cyclops' Cave) would otherwise take the edge
     // colour at all four corners and cover the screen.
     float lim = grad ? sqrtf(fabsf(sf->style.gmat.a * sf->style.gmat.d - sf->style.gmat.b * sf->style.gmat.c)) * 32768.0f / 12 : 0;
-    for (int i = 0; i < ne; i++) {
-        const TESSindex *tri = &elems[i * 3];
-        if (tri[0] == TESS_UNDEF || tri[1] == TESS_UNDEF || tri[2] == TESS_UNDEF) continue;
-        float t[6];
-        for (int k = 0; k < 3; k++) { t[k * 2] = verts[tri[k] * 2]; t[k * 2 + 1] = verts[tri[k] * 2 + 1]; }
-        if (grad) { gradient_tri(&sf->style, t, lim, 0, mb); continue; }
-        for (int k = 0; k < 3; k++) mesh_push(mb, t[k * 2], t[k * 2 + 1], sf->style.color);
+    if (grad) {
+        for (int i = 0; i < n; i++) gradient_tri(&sf->style, c->tris + i * 6, lim, 0, mb);
+        return;
     }
+    if (!n) return;
+    mesh_room(mb, n * 3);
+    memcpy(mb->xy + mb->n * 2, c->tris, sizeof(float) * 6 * n);
+    for (int i = 0; i < n * 3; i++) memcpy(mb->rgba + (mb->n + i) * 4, sf->style.color, 4);
+    mb->n += n * 3;
 }
 
 static void tessellate_line(const ShapeLine *sl, MeshBuf *mb) {
@@ -127,10 +168,6 @@ static void tessellate_line(const ShapeLine *sl, MeshBuf *mb) {
     }
 }
 
-// One tessellator per thread (files also load on a second one): render_thread_slot says which.
-int (*render_thread_slot)(void);
-static TESStesselator *g_tessellators[2];
-
 static void grow_bounds(float bb[4], const float *xy, int n) {
     for (int i = 0; i < n; i++) {
         float x = xy[i * 2], y = xy[i * 2 + 1];
@@ -142,9 +179,9 @@ static void grow_bounds(float bb[4], const float *xy, int n) {
 }
 
 // A bitmap fill's triangles, with texture coordinates from its matrix (bitmap pixels -> twips).
-static void tessellate_bitmap_fill(TESStesselator *tess, const ShapeFill *sf, BitmapFill *bf) {
+static void tessellate_bitmap_fill(Cutter *c, const ShapeFill *sf, CutFile *cut, BitmapFill *bf) {
     MeshBuf mb = {0};
-    tessellate_fill(tess, sf, &mb);
+    tessellate_fill(c, sf, cut, &mb);
     free(mb.rgba);
     const FillStyle *st = &sf->style;
     const Mat *g = &st->gmat;
@@ -171,11 +208,9 @@ static void tessellate_bitmap_fill(TESStesselator *tess, const ShapeFill *sf, Bi
     grow_bounds(bb, mb.xy, mb.n);
 }
 
-static void tessellate_shape(Shape *s) {
+static void tessellate_shape(Shape *s, CutFile *cut) {
     if (s->tessellated) return;
-    TESStesselator **slot = &g_tessellators[render_thread_slot ? render_thread_slot() & 1 : 0];
-    if (!*slot) *slot = tessNewTess(NULL);
-    TESStesselator *tess = *slot;
+    Cutter *c = &g_cutters[render_thread_slot ? render_thread_slot() & 1 : 0];
     MeshBuf mb = {0};
     for (int i = 0; i < s->nfills; i++) {
         const ShapeFill *sf = &s->fills[i];
@@ -183,9 +218,9 @@ static void tessellate_shape(Shape *s) {
             s->bfills = realloc(s->bfills, sizeof(BitmapFill) * (s->nbfills + 1));
             BitmapFill *bf = &s->bfills[s->nbfills++];
             memset(bf, 0, sizeof *bf);
-            tessellate_bitmap_fill(tess, sf, bf);
+            tessellate_bitmap_fill(c, sf, cut, bf);
         } else {
-            tessellate_fill(tess, sf, &mb);
+            tessellate_fill(c, sf, cut, &mb);
         }
     }
     for (int i = 0; i < s->nlines; i++) tessellate_line(&s->lines[i], &mb);
@@ -217,9 +252,10 @@ static void each_shape(Movie *m, void (*fn)(Shape *s, void *ctx), void *ctx) {
     }
 }
 
-static void tessellate_cb(Shape *s, void *ctx) { (void)ctx; tessellate_shape(s); }
+static void tessellate_cb(Shape *s, void *ctx) { tessellate_shape(s, ctx); }
 
-void render_tessellate_all(Movie *m) { each_shape(m, tessellate_cb, NULL); }
+void render_tessellate_cut(Movie *m, CutFile *cut) { each_shape(m, tessellate_cb, cut); }
+void render_tessellate_all(Movie *m) { render_tessellate_cut(m, NULL); }
 
 static inline uint32_t pack(const uint8_t *p) {
     return ((uint32_t)p[3] << 24) | ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0];
@@ -483,10 +519,18 @@ static const uint32_t *cache_get(RecolourCache *rc, const Mesh *mesh, const CXfo
 void render_bitmap_fill(const BitmapFill *bf, Mat m, CXform cx, DrawList *out) {
     if (!bf->mesh.nverts) return;
     if (out->view[2] > out->view[0] && offscreen(bf->mesh.bounds, m, out->view)) return;
-    DrawItem it = {&bf->mesh, m, NULL, -1, bf, {0, 0, 0, 0}};
-    if (!out->masking) {   // the GPU tint multiplies; additive colour is folded in roughly
-        for (int k = 0; k < 4; k++) it.tint[k] = cx.mul[k] + (k == 3 ? 0 : cx.add[k] / 255.0f);
-        for (int k = 0; k < 4; k++) it.tint[k] = it.tint[k] < 0 ? 0 : it.tint[k] > 1 ? 1 : it.tint[k];
+    DrawItem it = {.mesh = &bf->mesh, .m = m, .cv = -1, .bf = bf};
+    if (!out->masking) {
+        // The GPU tint multiplies. An added colour folded into it is right for white (the 2026
+        // build's shadows and zones are white pictures, coloured) and for the opacity, and rough
+        // for the rest; so what is taken from an opaque picture (the skies' hours of the day)
+        // goes in sub, a second pass.
+        for (int k = 0; k < 4; k++) {
+            float add = cx.add[k] / 255.0f;
+            if (k < 3 && add < 0 && bf->bitmap && bf->bitmap->opaque) { it.sub[k] = -add; add = 0; }
+            it.tint[k] = cx.mul[k] + add;
+            it.tint[k] = it.tint[k] < 0 ? 0 : it.tint[k] > 1 ? 1 : it.tint[k];
+        }
     }
     add_item(out, &it);
 }
@@ -502,11 +546,12 @@ static uint8_t box_rgba[24];
 static Mesh box_quad = {6, box_xy, box_rgba, NULL, {0, 0, 1, 1}, NULL};
 
 static void emit_shape(Shape *s, Mat m, CXform cx, DrawList *out) {
-    tessellate_shape(s);
+    tessellate_shape(s, NULL);
     if (out->masking && s->has_box) {
         Mat b = {s->box[2] - s->box[0], 0, 0, s->box[3] - s->box[1], s->box[0], s->box[1]};
         DrawItem it = {&box_quad, mat_mul(m, b), NULL, -1, NULL, {0, 0, 0, 0}};
         add_item(out, &it);
+        return;   // (its picture has the same extent)
     }
     const Mesh *mesh = &s->mesh;
     int n = mesh->nverts;
@@ -597,7 +642,7 @@ void render_char(Movie *mv, int cid, Mat m, CXform cx, int tick, DrawList *out) 
 }
 
 const float *render_shape_bounds(Shape *s) {
-    tessellate_shape(s);
+    tessellate_shape(s, NULL);
     return s->mesh.bounds;
 }
 

@@ -442,6 +442,7 @@ void as_pin(AsVm *vm, const char *name, AsVal v, const char *only_in) {
     if (vm->npinned < (int)(sizeof vm->pinned / sizeof vm->pinned[0])) {
         vm->pinned[vm->npinned].name = as_atom(vm, name);
         vm->pinned[vm->npinned].only_in = only_in ? as_atom(vm, only_in) : NULL;
+        vm->pinned[vm->npinned].in_clip = NULL;
         vm->pinned[vm->npinned].in_levels = 0;
         vm->pinned[vm->npinned].get = NULL;
         vm->pinned[vm->npinned++].v = v;
@@ -449,13 +450,15 @@ void as_pin(AsVm *vm, const char *name, AsVal v, const char *only_in) {
 }
 
 void as_pin_in_levels(AsVm *vm, const char *name, AsVal v) {
-    if (vm->npinned < (int)(sizeof vm->pinned / sizeof vm->pinned[0])) {
-        vm->pinned[vm->npinned].name = as_atom(vm, name);
-        vm->pinned[vm->npinned].only_in = NULL;
-        vm->pinned[vm->npinned].in_levels = 1;
-        vm->pinned[vm->npinned].get = NULL;
-        vm->pinned[vm->npinned++].v = v;
-    }
+    int i = vm->npinned;
+    as_pin(vm, name, v, NULL);
+    if (vm->npinned > i) vm->pinned[i].in_levels = 1;
+}
+
+void as_pin_in_clip(AsVm *vm, const char *name, AsVal v, const char *clip) {
+    int i = vm->npinned;
+    as_pin(vm, name, v, NULL);
+    if (vm->npinned > i) vm->pinned[i].in_clip = as_atom(vm, clip);
 }
 
 void as_pin_fn(AsVm *vm, const char *name, const char *only_in, AsVal (*get)(AsVm *vm)) {
@@ -679,6 +682,7 @@ static int lookup_in(AsVm *vm, AsObj *o, AsStr *atom, AsVal *out) {
 static int pin_applies(AsVm *vm, Ctx *c, int i) {
     if (vm->pinned[i].get && vm->pinned[i].get(vm).t == V_UNDEF) return 0;
     if (vm->pinned[i].in_levels) return c->movie && c->movie->is_level;
+    if (vm->pinned[i].in_clip) return !c->activation && c->target && c->target->name == vm->pinned[i].in_clip;
     return !vm->pinned[i].only_in || (vm->cur_fn && vm->cur_fn->fname == vm->pinned[i].only_in);
 }
 

@@ -127,6 +127,9 @@ void cc_achievements_load(const char *path);    // also where unlocks are writte
 
 // Puts back layer placements a cut-short level file lost; returns how many. Call after swf_load.
 int cc_repair_level(Movie *m);
+// All that's done to a file's art and layers after swf_load, before its shapes are cut: the above,
+// PlayStation buttons, the title's "Vita Edition". is_level: it's in levels/ (or QUOFF.swf).
+void cc_prepare_movie(Movie *m, int is_level);
 
 // Music the platform plays (name: the file's base name without extension, e.g. "MUDHOLES").
 extern void (*cc_music_play)(const char *name, int loop);

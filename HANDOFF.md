@@ -35,8 +35,12 @@ VitaSDK in WSL; `cmake .. && make` in build/. Vita: ux0:data/CastleCrashers/{gam
 music}/, strings_en.txt, strings_vita_en.txt, strings_help_en.txt (Help & Options' words:
 `tools/extract_help.py --exe castle.exe --out strings_help_en.txt`), settings.txt (volumes, "buttons =" remap from the Controls page: cc_bind), save.dat. VPK to ux0:downloads via VitaShell FTP.
 LiveArea: `tools/livearea/make_livearea.sh GAME_DIR FONTS_DIR OUT` renders the art from the game
-files (title scene, logo + Vita Edition badge, The Behemoth bird, Orange Knight icon; layout and
-template.xml copied from Jah's Punch Quest port), then `cmake -DLIVEAREA_DIR=OUT`. PNGs never in git.
+files (title scene, logo, The Behemoth bird, a knight's head for the icon), then `cmake
+-DLIVEAREA_DIR=OUT`. PNGs never in git. The game starts from the system's own gate (template.xml, style
+a1): the Vita draws its frame and the blue Start button (in the console's language) over startup.png,
+280x158, at about x 70-210, y 117-150 of it. It used to be a picture of the logo that started the game
+when touched, and players didn't see it was a button. The 2026 build's MENU.swf has no painted scene:
+there the background is MENU_VIGNETTES.swf's beach ball match. `tests/livearea_test.py [ART or VPK]`.
 
 ## Facts that cost time (read before debugging)
 - Levels use a custom tag 148 for invisible trigger/hit boxes (id, s32 rect, 64x64 pixels).
@@ -441,3 +445,42 @@ screen-sized texture without MSAA once per tick (main.c vignette_rt_draw; a smal
 the wrong size on the Vita), and on
 boot the knights' loading screen covers from the intro end while it's read (cc_loading_hold); it's
 not read during the intro (that slowed the intro down).
+
+## The game's 2026 build (2026-12-30)
+Steam's files changed in 2026; the engine was made for the 2012 ones. What is different:
+- **Tag 148 has pictures now** (93 in the game's files: skies, level 11's smoke, menu parts, white
+  squares that are coloured for shadows and zones). Behind the box: a header "LXIP" (aligned in the
+  file; words 4 and 5 the size, 9 where the pixels start), straight RGBA, the first row at the top, some
+  bytes more after it. `swf.c` parse_picture/set_picture make it a bitmap fill of the whole box; a box
+  without a picture is invisible as before, and as a mask it's still only its box.
+- **Pictures are placed with an added colour** (sky1's and sky2's hours of the day). The tint multiplies,
+  so for an opaque picture what is taken off goes in `DrawItem.sub`: a second pass with a white texture
+  and a subtracting blend (main.c make_sub_program). An added opacity counts in the tint.
+- **`GetMagicTypeOverride(type, player)`** is asked for a knight's magic: we give the type back. Without
+  it the magic button's glow never stopped: its clip (a frame for each magic) ran through them all and
+  stayed on the knight.
+- **The HUD's own frame scripts ask for console_version** ("Gamertag" over the health bar without it):
+  `as_pin_in_clip`, for the clips hud1 to hud4.
+- **MENU.swf's button panel has other depths**: `LAYOUTS` in cc_native.c has both builds'.
+- A bitmap with no room in video memory gets its texture in main memory (log line), and a file's
+  textures go with it (`swf_bitmap_gone`).
+Not faults: the title smoke's hard grey discs and level 13's darkness are drawn so in the game's files,
+and hosttest draws gradients in steps (one colour a triangle; the Vita blends them).
+
+## Shapes cut ahead, on the PC (2026-12-30)
+Cutting outlines into triangles (libtess2) was about 70% of a file's load (PC: 2.1 of 2.9 s for the
+14 files of a start, 0.26 s with them cut ahead). `tools/cut_shapes.sh GAME_DIR OUT` cuts them with this
+engine into OUT/<file>.cut (47 MB for all 137 files), which go to ux0:data/CastleCrashers/cut/.
+- `src/cut_file.c`: a fill is looked up by a 64-bit key of its outline, and its triangles' corners are
+  numbers of the outline's own points, so the meshes are the same to the bit. What isn't in the file (or no
+  file, or a damaged one: it has a checksum) is cut on the Vita as before. render.c cut_fill asks for it.
+- What changes the art before it's cut (buttons, the badge, repairs) is all in `cc_prepare_movie`, which
+  the Vita and the tool both call: a step added elsewhere would make its shapes miss.
+- Outlines must come out the same on both: edges from the same point keep the order they were drawn
+  (swf.c cmp_edge_key). qsort's own order for them differs between newlib and glibc; 4% of the fills missed.
+- log.txt has, for every file: `at N ms: read in N ms, cut in N ms (N ahead, N here)`. "here" should be 0.
+- What is left is reading (parse_timeline, parse_records). Vita3K's times say nothing exact: they swing
+  threefold with what else the PC is doing.
+
+Tests: `tests/run.sh [GAME_DIR]` builds the engine and hosttest in build/host and runs them;
+GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own files.

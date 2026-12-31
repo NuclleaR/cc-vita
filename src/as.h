@@ -232,7 +232,7 @@ struct AsVm {
     // variables whose value the host fixes (as_pin): scripts read it, their writes are ignored
     // (in_levels: in every script of a level file, Movie.is_level)
     // (get: the value comes from it each read; undefined from it reads the variable as usual)
-    struct { AsStr *name, *only_in; AsVal v; int in_levels; AsVal (*get)(AsVm *vm); } pinned[24];
+    struct { AsStr *name, *only_in, *in_clip; AsVal v; int in_levels; AsVal (*get)(AsVm *vm); } pinned[24];
     int npinned;
     // queued frame scripts for this tick: (clip, frame) in order
     AsMc **queue;
@@ -292,6 +292,8 @@ void as_pin(AsVm *vm, const char *name, AsVal v, const char *only_in);
 // The same for every script (functions and timelines) of a level file: reads give v and
 // the scripts' own writes are ignored there.
 void as_pin_in_levels(AsVm *vm, const char *name, AsVal v);
+// The same for the frame scripts (not the functions) of every clip with this instance name.
+void as_pin_in_clip(AsVm *vm, const char *name, AsVal v, const char *clip);
 // as_pin with the value from get at each read (it can look at vm->cur_argv); when get gives
 // undefined, the variable reads as usual.
 void as_pin_fn(AsVm *vm, const char *name, const char *only_in, AsVal (*get)(AsVm *vm));

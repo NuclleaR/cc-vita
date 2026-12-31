@@ -2,6 +2,7 @@
 // They are found by running the scripts and logging what's missing; each one is
 // worked out from how the scripts use it.
 #include "cc_host.h"
+#include "cc_buttons.h"
 #include "custom_char.h"
 #include "paint_jr.h"
 #include "custom_animal.h"
@@ -110,6 +111,13 @@ static AsVal set_targets(AsVm *vm, AsVal this_, int argc, AsVal *argv) {
 static AsVal ret_zero(AsVm *vm, AsVal this_, int argc, AsVal *argv) {
     (void)vm; (void)this_; (void)argc; (void)argv;
     return as_num(0);
+}
+
+// GetMagicTypeOverride(character, player): the 2026 build's f_SetPlayerMagic takes the magic's
+// type from here (a painted character may have another's). Each character has its own.
+static AsVal magic_type_override(AsVm *vm, AsVal this_, int argc, AsVal *argv) {
+    (void)vm; (void)this_;
+    return ARG(0);
 }
 
 // GetGameMode(): what Local Game's mode menu picked (CC_MODE_*). The executable answers
@@ -753,6 +761,14 @@ static int sprite_holds(const Movie *m, const Sprite *s, const char *inner) {
 
 static int cc_repair_cut_short(Movie *m);
 
+void cc_prepare_movie(Movie *m, int is_level) {
+    m->is_level = is_level;
+    cc_repair_level(m);
+    cc_buttons_playstation(m, CC_BTN_STYLE_GREY);   // the game's button art as PlayStation buttons
+    cc_menu_vita_badge(m);                              // "Vita Edition" on the title
+    if (CC_BETA_STICKER) cc_menu_beta_sticker_build(m);  // and "BETA" on Multiplayer
+}
+
 int cc_repair_level(Movie *m) {
     if (cc_repair_cut_short(m)) return 1;
     static const char *layers[][2] = {{"bg3_c", "bg3"}, {"bg2_c", "bg2"}, {"bg1_c", "bg1"}, {"game", "game"}, {"bg0_c", "bg0"}};
@@ -1186,6 +1202,10 @@ void cc_host_init(AsVm *vm) {
         // executable the write never sticks; the level then loads its BSP through
         // f_BSPLoadLevel (bsp_load_level below).
         as_pin_in_levels(vm, "console_version", as_bool(1));
+        // The HUD's own frames: the player's name there, not the placeholder "Gamertag".
+        static const char *huds[] = {"hud1", "hud2", "hud3", "hud4"};
+        for (size_t i = 0; i < sizeof huds / sizeof *huds; i++)
+            as_pin_in_clip(vm, "console_version", as_bool(1), huds[i]);
     }
     as_pin_fn(vm, "active_players", "f_CheckHealthPots", auto_potion_players);   // Auto Potion
     as_def_fn(vm, vm->global, "f_BSPLoadLevel", bsp_load_level);
@@ -1209,6 +1229,7 @@ void cc_host_init(AsVm *vm) {
     cc_own_dlc_characters();
     cc_own_dlc_items();
     as_def_fn(vm, g, "GetGameMode", game_mode);
+    as_def_fn(vm, g, "GetMagicTypeOverride", magic_type_override);
     as_def_fn(vm, g, "UseCircleSelect", ret_false);   // (PS3 files: Circle never confirms)
     // QuitTo("menu.cok6") / ChangeMovie(quitto): back to the executable's menus (backing out of
     // character select, the end of a one-player Arena match, leaving All You Can Quaff)

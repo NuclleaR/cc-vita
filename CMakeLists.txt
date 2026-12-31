@@ -27,6 +27,7 @@ add_executable(${PROJECT_NAME}
   ${APP_SOURCES}
   src/swf.c
   src/render.c
+  src/cut_file.c
   third_party/libtess2/Source/bucketalloc.c
   third_party/libtess2/Source/dict.c
   third_party/libtess2/Source/geom.c
@@ -85,7 +86,7 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/TROPHY.TRP
 set(TROPHY_FILES FILE ${CMAKE_CURRENT_BINARY_DIR}/TROPHY.TRP sce_sys/trophy/CCRV00001_00/TROPHY.TRP)
 endif()
 
-# LiveArea (bubble icon, background, tap-to-start logo): LIVEAREA_DIR=dir made by
+# LiveArea (bubble icon, background, the picture on the system's start gate): LIVEAREA_DIR=dir made by
 # tools/livearea/make_livearea.sh from your own game files (never committed). Without it the VPK
 # gets VitaSDK's default bubble.
 set(LIVEAREA_DIR "" CACHE PATH "folder with sce_sys/ LiveArea art")

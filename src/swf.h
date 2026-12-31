@@ -20,6 +20,7 @@ typedef struct Bitmap {
     int w, h;
     uint8_t *rgba;             // NULL once the platform has its own copy
     void *tex;                 // the platform's texture
+    uint8_t opaque;            // a tag 148 picture nothing is seen through (but for its smoothed edge)
 } Bitmap;
 
 typedef struct {
@@ -80,6 +81,7 @@ typedef struct {
     int tessellated;
     int has_box;               // tag 148 trigger box: no outlines, only this extent
     float box[4];              // min x, min y, max x, max y (twips)
+    Bitmap *picture;           // and what the 2026 build has in it (skies, smoke, menu art), or NULL
 } Shape;
 
 typedef struct {
@@ -187,6 +189,8 @@ Movie *swf_load(const char *path, char *err, int errlen);
 // called for each bitmap as soon as it is decoded, so the platform can take the pixels
 // (and free rgba) before the next one: big files then never hold all their pixels at once
 extern void (*swf_bitmap_loaded)(Bitmap *bm);
+// called for each bitmap before it is freed with its movie, so the platform can free its texture
+extern void (*swf_bitmap_gone)(Bitmap *bm);
 void swf_free(Movie *m);
 int sprite_frame_at(const Sprite *s, int tick);
 int sprite_find_label(const Sprite *s, const char *name);
