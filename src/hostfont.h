@@ -22,4 +22,8 @@ typedef struct HostFont {
 // Builds the font from the two files; NULL (and a message in err) if they can't be read.
 HostFont *hostfont_load(const char *fnt_path, const char *dds_path, char *err, int errlen);
 
+// Puts every glyph's corners in one block of the GPU's memory (alloc, as render_upload's), so the
+// text isn't copied for each picture. 0 when there's no memory: it's then copied as before.
+int hostfont_upload(HostFont *hf, void *(*alloc)(size_t bytes, void *ctx), void *ctx);
+
 #endif

@@ -21,11 +21,26 @@ void cc_port_keys(int port, uint32_t buttons);
 // Help & Options' Controls page lets the player move the six game actions between the six
 // buttons. cc_bind[action] is the button it's on, numbered as the prompt icons' frames:
 // 0 Square, 1 Triangle, 2 Cross, 3 Circle, 4 L, 5 R. The default (the original PlayStation
-// layout) is the action's own number. Menus keep Cross to accept and Circle to go back.
+// layout) is the action's own number. Menus don't follow it: cc_circle_accepts.
 enum { CC_ACT_LIGHT, CC_ACT_HEAVY, CC_ACT_JUMP, CC_ACT_ITEM, CC_ACT_BLOCK, CC_ACT_MAGIC, CC_ACTIONS };
 extern int cc_bind[CC_ACTIONS];
 void cc_bind_reset(void);
 int cc_bind_is_default(void);
+
+// Menus accept on Cross and go back on Circle, or the other way round on a console whose own
+// menus do (a Japanese one): set by the platform from the system's setting before anything loads.
+// The two buttons are numbered as cc_bind's.
+extern int cc_circle_accepts;
+int cc_accept_button(void);
+int cc_back_button(void);
+// The game's buttons (CCB_ bits) for a pad's six (bit n: button n of cc_bind's numbers is held).
+// jump_accepts: a screen whose scripts take the jump for accept, so there it's the accept button's.
+uint32_t cc_pad_actions(unsigned held, int jump_accepts);
+int cc_in_select(AsVm *vm);                      // character select (lobby.swf in the loader)
+int cc_in_map(AsVm *vm, const Movie *map);       // the world map (map: MAP.swf, NULL when not loaded)
+int cc_jump_accepts(AsVm *vm, const Movie *map); // for cc_pad_actions: the map, and joining at character select
+// The prompt icons' frame for what the scripts ask f_GetButtonArt for (cc_native.c)
+int cc_button_frame(int code);
 
 // Wi-Fi play: which port this Vita's player is (1..4; 0 when not in a Wi-Fi game) and every
 // port's player name ("" for nobody). Achievements count for this Vita's player only.
@@ -36,8 +51,8 @@ int cc_bind_is_default(void);
 enum { CC_MODE_STORY = 0, CC_MODE_QUAFF = 1, CC_MODE_ARENA = 3, CC_MODE_VOLLEYBALL = 10 };
 extern int cc_game_mode;
 void cc_volleyball_tick(AsVm *vm);   // before every game tick
-// All You Can Quaff: 1 while its title waits for Start (there the Vita's Cross is Start; the
-// title shows Cross); before every game tick too
+// All You Can Quaff: 1 while its title waits for Start (there the Vita's accept button is Start,
+// and the title shows it); before every game tick too
 int cc_quaff_title(AsVm *vm);
 extern int cc_quit_requested;   // a mini game called QuitTo/ChangeMovie: back to the title
 extern int cc_net_port;

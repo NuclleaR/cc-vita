@@ -49,6 +49,35 @@ int cc_bind_is_default(void) {
     return 1;
 }
 
+int cc_circle_accepts;
+int cc_accept_button(void) { return cc_circle_accepts ? 3 : 2; }
+int cc_back_button(void) { return cc_circle_accepts ? 2 : 3; }
+
+static AsMc *clip_at(AsVm *vm, const char *path) {
+    int found;
+    AsVal v = as_resolve_path(vm, vm->root, path, &found);
+    return found && v.t == V_OBJ && v.o->type == OBJ_MC ? (AsMc *)v.o : NULL;
+}
+
+int cc_in_select(AsVm *vm) { return clip_at(vm, "loader.selectscreen") != NULL; }
+
+int cc_in_map(AsVm *vm, const Movie *map) {
+    const AsMc *loader = clip_at(vm, "loader");
+    return map && loader && loader->movie == map;
+}
+
+int cc_jump_accepts(AsVm *vm, const Movie *map) { return cc_in_select(vm) || cc_in_map(vm, map); }
+
+uint32_t cc_pad_actions(unsigned held, int jump_accepts) {
+    static const int ACTION[CC_ACTIONS] = {CCB_PUNCH1, CCB_PUNCH2, CCB_JUMP, CCB_PROJECTILE, CCB_SHIELD, CCB_MAGIC};
+    uint32_t k = (held >> cc_accept_button() & 1) << CCB_ACCEPT | (held >> cc_back_button() & 1) << CCB_BACK;
+    for (int a = 0; a < CC_ACTIONS; a++) {
+        int button = jump_accepts && a == CC_ACT_JUMP ? cc_accept_button() : cc_bind[a];
+        k |= (held >> button & 1) << ACTION[a];
+    }
+    return k;
+}
+
 int cc_net_port;
 char cc_net_names[4][32];
 
@@ -278,14 +307,14 @@ void cc_volleyball_tick(AsVm *vm) {
 }
 
 // All You Can Quaff's title asks for Start (PRESS START); in the mini games the Vita's Start is the
-// pause menu's, so there Cross goes on (main.c) and the title says so as the joining screen's
-// prompts do: their "Press" with the Cross button under it, in place of the words.
+// pause menu's, so there the accept button goes on (main.c) and the title says so as the joining
+// screen's prompts do: their "Press" with that button under it, in place of the words.
 static AsMc *child_mc(AsVm *vm, AsMc *mc, const char *name) {
     AsVal v = get_member(vm, as_objv(&mc->obj), name);
     return v.t == V_OBJ && v.o->type == OBJ_MC ? (AsMc *)v.o : NULL;
 }
 
-// the joining screen's prompt: a sprite with a "pressstart" text field and the Abutton
+// the joining screen's prompt: a sprite with a "pressstart" text field and the accept button
 static int quaff_press_sprite(const Movie *m) {
     static const Movie *seen;
     static int found;
@@ -300,7 +329,8 @@ static int quaff_press_sprite(const Movie *m) {
             const Place *pl = &sp->frames[0].places[i];
             const Character *pc = &m->chars[pl->cid];
             if (pc->type == CHAR_EDITTEXT && pl->name && !strcmp(m->names[pl->name], "pressstart")) field = 1;
-            if (pc->export && !strcmp(m->names[pc->export], "Abutton")) button = 1;
+            const char *name = pc->export ? m->names[pc->export] : "";
+            if (!strcmp(name, "Abutton") || !strcmp(name, "Bbutton")) button = 1;   // (cc_buttons_menu_roles)
         }
         if (field && button) found = c;
     }
@@ -1230,7 +1260,9 @@ void cc_host_init(AsVm *vm) {
     cc_own_dlc_items();
     as_def_fn(vm, g, "GetGameMode", game_mode);
     as_def_fn(vm, g, "GetMagicTypeOverride", magic_type_override);
-    as_def_fn(vm, g, "UseCircleSelect", ret_false);   // (PS3 files: Circle never confirms)
+    // (PS3 files: whether Circle confirms. Never, for them: where it does, cc_pad_actions has
+    // already given the scripts' accept to Circle, and their own swap would undo it)
+    as_def_fn(vm, g, "UseCircleSelect", ret_false);
     // QuitTo("menu.cok6") / ChangeMovie(quitto): back to the executable's menus (backing out of
     // character select, the end of a one-player Arena match, leaving All You Can Quaff)
     cc_quit_requested = 0;

@@ -6,6 +6,7 @@
 // Vita); the art is PAUSE.swf's.
 #include "pause_menu.h"
 #include "as_render.h"
+#include "cc_host.h"
 #include "help_book.h"
 #include "strtab.h"
 
@@ -205,7 +206,8 @@ static void clip_size(Movie *mv, int cid, float size[2]) {
 }
 
 // a button prompt (the game's art; PlayStation once cc_buttons_playstation has run on the
-// file) with its word to the right, at a seventh of the stage in from the left or the middle
+// file) with its word to the right, at a seventh of the stage in from the left (the accept
+// button) or the middle (the one that goes back)
 static void prompt(DrawList *out, Movie *mv, float k, int right, const char *label, float alpha) {
     static Movie *seen;
     static int cid[2];
@@ -213,7 +215,7 @@ static void prompt(DrawList *out, Movie *mv, float k, int right, const char *lab
     if (seen != mv) {
         seen = mv;
         for (int i = 0; i < 2; i++) {
-            cid[i] = find_export(mv, i ? "Bbutton" : "Abutton");
+            cid[i] = find_export(mv, i == cc_circle_accepts ? "Abutton" : "Bbutton");   // Cross, Circle
             size[i][0] = size[i][1] = 0;
             if (cid[i] >= 0) clip_size(mv, cid[i], size[i]);
         }

@@ -11,6 +11,10 @@ enum { CC_BTN_STYLE_COLOURED, CC_BTN_STYLE_DARK, CC_BTN_STYLE_GREY };   // the g
 // Cross/Circle/Square/Triangle and L/R. Call after swf_load, before tessellating.
 // Returns how many clips it changed.
 int cc_buttons_playstation(Movie *m, int style);
+// QUOFF.swf (All You Can Quaff) has button clips where the other files have icons that ask
+// f_GetButtonArt: its "Press" to join gets the button that accepts and its way out the one that
+// goes back (cc_circle_accepts); the slam's stays, it's the jump. Call before anything plays it.
+void cc_buttons_menu_roles(Movie *m);
 // MENU.swf's title: the painted "Steam Edition" badge covered and "Vita Edition" drawn in
 // its place (fills added to the logo). 1 if this was that file. Call before tessellating.
 // cc_menu_badge_outline set: the words get a dark rim (no cloud behind them under the PC's scenes).

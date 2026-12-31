@@ -6,8 +6,10 @@
 // Controls (player 1): left stick move (light tilt walks, full tilt runs, as on the
 // original consoles), D-pad run, SQUARE light attack, TRIANGLE heavy, CROSS
 // jump/accept, CIRCLE projectile/item/back, L block, R magic, START pause,
-// right stick flicked left/right: previous/next item.
+// right stick flicked left/right: previous/next item. Where the console itself
+// accepts with CIRCLE (a Japanese one), menus do too, and CROSS goes back.
 // SELECT+UP shows the stats overlay, SELECT+START quits.
+#include <psp2/apputil.h>
 #include <psp2/common_dialog.h>
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
@@ -17,6 +19,7 @@
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/power.h>
+#include <psp2/system_param.h>
 #include <psp2/touch.h>
 #include <ctype.h>
 #include <stdarg.h>
@@ -34,6 +37,7 @@
 #include "cc_buttons.h"
 #include "cc_host.h"
 #include "custom_animal.h"
+#include "fps.h"
 #include "weapon_look.h"
 #include "help_book.h"
 #include "custom_char.h"
@@ -604,6 +608,8 @@ static Movie *prepare_movie(const char *path, int is_level, char *err, size_t n)
     Movie *m = swf_load(path, err, n);
     if (!m) return NULL;
     cc_prepare_movie(m, is_level);
+    const char *base = strrchr(path, '/');   // (it moves clips and changes no shape: nothing to cut again)
+    if (base && !strcasecmp(base + 1, "QUOFF.swf")) cc_buttons_menu_roles(m);
     g_took.read_ms = since_ms(from);
     from = sceKernelGetProcessTimeWide();
     CutFile *cut = cut_for(path);
@@ -959,7 +965,27 @@ static int game_meshes_to_video(RecolourCache *cache, void *cache_mem, size_t ca
 #define STICK_DEAD 40   // of 128: below this the stick is centred
 #define STICK_RUN 100   // at or beyond this it's a full tilt
 
-static uint32_t pad_buttons(const SceCtrlData *pad, int in_game) {
+// the console's own choice of the button that accepts: Circle on a Japanese one (the other goes
+// back). For the system's dialogs too: the keyboard of Join by Game Code follows it only when told
+static void read_enter_button(void) {
+    SceAppUtilInitParam init = {0};
+    SceAppUtilBootParam boot = {0};
+    sceAppUtilInit(&init, &boot);
+    int button = SCE_SYSTEM_PARAM_ENTER_BUTTON_CROSS;
+    int r = sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_ENTER_BUTTON, &button);
+    cc_circle_accepts = r >= 0 && button == SCE_SYSTEM_PARAM_ENTER_BUTTON_CIRCLE;
+    log_line("%s accepts (system setting %d, 0x%08x)", cc_circle_accepts ? "Circle" : "Cross", button, (unsigned)r);
+    if (r < 0) return;
+    SceCommonDialogConfigParam dialogs;
+    sceCommonDialogConfigParamInit(&dialogs);
+    dialogs.enterButtonAssign = button;
+    sceCommonDialogSetConfigParam(&dialogs);
+}
+
+static unsigned pad_accept(void) { return cc_circle_accepts ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS; }
+static unsigned pad_back(void) { return cc_circle_accepts ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE; }
+
+static uint32_t pad_buttons(const SceCtrlData *pad, int in_game, int jump_accepts) {
     uint32_t k = 0;
     unsigned b = pad->buttons;
     int lx = pad->lx - 128, ly = pad->ly - 128;
@@ -980,21 +1006,21 @@ static uint32_t pad_buttons(const SceCtrlData *pad, int in_game) {
     int rx = pad->rx - 128;
     if (rx <= -STICK_RUN + 20) k |= 1u << CCB_L2;
     if (rx >= STICK_RUN - 20) k |= 1u << CCB_R2;
-    // menus always accept on Cross and go back on Circle; the actions are on whichever button
-    // the player put them (cc_bind; by default the PlayStation layout: block on L, magic on R)
+    // menus accept and go back as the console's own do (cc_circle_accepts); the actions are on
+    // whichever button the player put them (cc_bind; by default the PlayStation layout: block on
+    // L, magic on R)
     static const unsigned PAD[CC_ACTIONS] = {SCE_CTRL_SQUARE, SCE_CTRL_TRIANGLE, SCE_CTRL_CROSS,
                                              SCE_CTRL_CIRCLE, SCE_CTRL_LTRIGGER, SCE_CTRL_RTRIGGER};
-    static const int ACTION[CC_ACTIONS] = {CCB_PUNCH1, CCB_PUNCH2, CCB_JUMP, CCB_PROJECTILE, CCB_SHIELD, CCB_MAGIC};
-    if (b & SCE_CTRL_CROSS) k |= 1u << CCB_ACCEPT;
-    if (b & SCE_CTRL_CIRCLE) k |= 1u << CCB_BACK;
-    for (int a = 0; a < CC_ACTIONS; a++)
-        if (b & PAD[cc_bind[a]]) k |= 1u << ACTION[a];
+    unsigned held = 0;
+    for (int i = 0; i < CC_ACTIONS; i++)
+        if (b & PAD[i]) held |= 1u << i;
+    k |= cc_pad_actions(held, jump_accepts);
     if (b & SCE_CTRL_START) k |= 1u << CCB_START;
     return k;
 }
 
-// the game's Start from Cross (and none from Start itself)
-static uint32_t cross_starts(uint32_t k) {
+// the game's Start from the accept button (and none from Start itself)
+static uint32_t accept_starts(uint32_t k) {
     return (k & ~(1u << CCB_START)) | (k >> CCB_ACCEPT & 1) << CCB_START;
 }
 
@@ -1149,23 +1175,9 @@ static int in_level(AsVm *vm) {
     return found && g.t == V_OBJ && g.o->type == OBJ_MC;
 }
 
-// the world map (MAP.swf in the level slot): the executable's pause menu opens there too
-static int in_loader(AsVm *vm, const char *file) {
-    int found;
-    AsVal l = as_resolve_path(vm, vm->root, "loader", &found);
-    Movie *m = cached_movie(file);
-    return found && m && l.t == V_OBJ && l.o->type == OBJ_MC && ((AsMc *)l.o)->movie == m;
-}
-
-static int in_map(AsVm *vm) { return in_loader(vm, "MAP.swf"); }
-
-// character select (lobby.swf in the loader): Start opens the pause menu there too, a knight is
-// picked with Cross
-static int in_select(AsVm *vm) {
-    int found;
-    AsVal s = as_resolve_path(vm, vm->root, "loader.selectscreen", &found);
-    return found && s.t == V_OBJ && s.o->type == OBJ_MC;
-}
+// the world map (MAP.swf in the level slot): the executable's pause menu opens there too, and at
+// character select (cc_in_select)
+static int in_map(AsVm *vm) { return cc_in_map(vm, cached_movie("MAP.swf")); }
 
 // the pause book from PAUSE.swf, centred, about 60% of the screen wide
 static void pause_build_art(Pause *ps) {
@@ -1243,7 +1255,8 @@ static void pause_book_draw(Pause *ps, int page, int dim) {
         for (int id = 1; id <= CC_ACHIEVEMENTS; id++)
             vita2d_pgf_draw_textf(g_font, x0, y0 + (id - 1) * 21, got >> id & 1 ? ink : dimmed, 0.75f, "%s %s",
                                   got >> id & 1 ? "[x]" : "[  ]", cc_achievement_name(id));
-        vita2d_pgf_draw_text(g_font, x0, y0 + CC_ACHIEVEMENTS * 21 + 10, hi, 0.9f, "Circle: back");
+        vita2d_pgf_draw_text(g_font, x0, y0 + CC_ACHIEVEMENTS * 21 + 10, hi, 0.9f,
+                             cc_circle_accepts ? "Cross: back" : "Circle: back");
     }
 }
 
@@ -1267,8 +1280,8 @@ static void pause_draw(Pause *ps) {
 }
 
 // Help & Options' book: L/R (or left/right) turn How to Play's pages, up/down and left/right
-// set the volumes and move the Controls page's actions (Triangle puts them back), Circle
-// closes it (the settings are saved then if they moved)
+// set the volumes and move the Controls page's actions (Triangle puts them back), the back
+// button closes it (the settings are saved then if they moved)
 static void help_input(Pause *ps, unsigned pressed, float dt) {
     if (ps->m.book_new) {
         help_book_open(&ps->hb, ps->m.book, g_volume[0], g_volume[1], g_auto_potion,
@@ -1282,7 +1295,7 @@ static void help_input(Pause *ps, unsigned pressed, float dt) {
     unsigned b = (pressed & SCE_CTRL_UP ? HB_UP : 0) | (pressed & SCE_CTRL_DOWN ? HB_DOWN : 0) |
                  (pressed & SCE_CTRL_LEFT ? HB_LEFT : 0) | (pressed & SCE_CTRL_RIGHT ? HB_RIGHT : 0) |
                  (pressed & SCE_CTRL_LTRIGGER ? HB_PREV : 0) | (pressed & SCE_CTRL_RTRIGGER ? HB_NEXT : 0) |
-                 (pressed & SCE_CTRL_CIRCLE ? HB_BACK : 0) | (pressed & SCE_CTRL_TRIANGLE ? HB_RESET : 0);
+                 (pressed & pad_back() ? HB_BACK : 0) | (pressed & SCE_CTRL_TRIANGLE ? HB_RESET : 0);
     int sound;
     int open = help_book_update(&ps->hb, b, dt, &sound);
     if (ps->hb.volume[0] != g_volume[0] || ps->hb.volume[1] != g_volume[1] || ps->hb.hud_size != g_hud_size ||
@@ -1313,7 +1326,7 @@ static int menu_input(Pause *ps, unsigned pressed, float dt) {
         return PM_OPEN;
     }
     unsigned b = (pressed & SCE_CTRL_UP ? PM_UP : 0) | (pressed & SCE_CTRL_DOWN ? PM_DOWN : 0) |
-                 (pressed & (SCE_CTRL_CROSS | SCE_CTRL_START) ? PM_ACCEPT : 0) | (pressed & SCE_CTRL_CIRCLE ? PM_BACK : 0);
+                 (pressed & (pad_accept() | SCE_CTRL_START) ? PM_ACCEPT : 0) | (pressed & pad_back() ? PM_BACK : 0);
     int sound;
     int r = pause_menu_update(&ps->m, b, dt, &sound);
     if (sound >= 0) audio_sfx_play(sound ? "sound_player_select.wav" : "sound_toggle_b.wav", 1, 0, 0, ps);
@@ -1356,7 +1369,7 @@ static void vita_warn(AsVm *vm, const char *msg) {
 
 // ---- the developer intro ---------------------------------------------------------------
 // LEGAL.swf, as the original plays it at start: Newgrounds, The Behemoth's bird, the featured
-// programmer and artist. It ends by calling ChangeMovie(); START or CROSS skips it.
+// programmer and artist. It ends by calling ChangeMovie(); START or accept skips it.
 static int g_intro_done;
 static AsVal intro_change_movie(AsVm *vm, AsVal this_, int argc, AsVal *argv) {
     (void)vm; (void)this_; (void)argc; (void)argv;
@@ -1385,7 +1398,7 @@ static void intro_screen(DrawList *vb) {
     while (!g_intro_done) {
         preload_step(PRELOAD_INTRO);   // the title's file while the intro plays
         sceCtrlPeekBufferPositive(0, &pad, 1);
-        if (pad.buttons & ~old.buttons & (SCE_CTRL_START | SCE_CTRL_CROSS)) break;
+        if (pad.buttons & ~old.buttons & (SCE_CTRL_START | pad_accept())) break;
         old = pad;
         SceUInt64 now = sceKernelGetProcessTimeWide();
         acc += now - prev;
@@ -1429,9 +1442,9 @@ static void intro_screen(DrawList *vb) {
 // ---- title screen and main menu --------------------------------------------------------
 // The original's executable shows MENU.swf's opening frame (the logo and the knights, with
 // the title music), then attaches its "buttonchoices" panel and runs the menu itself: the
-// highlight, the moves and what each button does aren't in the files. Here: START or CROSS
+// highlight, the moves and what each button does aren't in the files. Here: START or accept
 // on the title brings the panel up; the D-pad/stick moves (the chosen button grows, as the
-// panel's buttons do in the original), CROSS picks. Local Game starts the game, Help &
+// panel's buttons do in the original), accept picks. Local Game starts the game, Help &
 // Options shows the controls page, Quit leaves; the online, download, leaderboard and store
 // buttons say they aren't on the Vita. It all runs in a VM of its own, before the game's VM
 // is set up (cc_host keeps per-VM state).
@@ -1443,12 +1456,13 @@ static void outlined_text(int x, int y, float size, const char *s) {
     vita2d_pgf_draw_text(g_font, x, y, RGBA8(255, 255, 255, 255), size, s);
 }
 
-#ifdef CC_NET
-// a line in the game's font with a black outline, centred on x (y: the line's middle), drawn
-// now; the system font when the game font isn't there
-static void game_text(int x, int y, float size, uint32_t rgb, const char *s) {
+// a line in the game's font with a black outline, drawn now, ending at x (align 0), starting
+// there (1) or centred on it (2); y: the line's middle; the system font when the game font isn't
+// there
+static void game_text_at(int x, int y, float size, int align, uint32_t rgb, const char *s) {
     if (as_render_host_line_height() <= 0) {
-        outlined_text(x - vita2d_pgf_text_width(g_font, size * 0.9f, s) / 2, y + 8, size * 0.9f, s);
+        int w = vita2d_pgf_text_width(g_font, size * 0.9f, s);
+        outlined_text(align == 0 ? x - w : align == 2 ? x - w / 2 : x, y + 8, size * 0.9f, s);
         return;
     }
     static DrawList dl;
@@ -1456,14 +1470,29 @@ static void game_text(int x, int y, float size, uint32_t rgb, const char *s) {
     dl.view[2] = SCREEN_W;
     dl.view[3] = SCREEN_H;
     CXform cx = {{(rgb >> 16 & 255) / 255.0f, (rgb >> 8 & 255) / 255.0f, (rgb & 255) / 255.0f, 1}, {0, 0, 0, 0}};
-    as_render_host_text_outlined(s, x, y, size, size, 2, 2, (Mat){1, 0, 0, 1, 0, 0}, cx, &dl);
+    as_render_host_text_outlined(s, x, y, size, size, align, 2, (Mat){1, 0, 0, 1, 0, 0}, cx, &dl);
     draw_list(&dl);
+}
+
+// the frames-a-second counter in the top right corner: the last thing drawn in every picture
+static void fps_draw(void) {
+    static FpsCount count;
+    int n = fps_count(&count, sceKernelGetProcessTimeWide());
+    if (n < 0) return;
+    char s[16];
+    snprintf(s, sizeof s, "%d FPS", n);
+    game_text_at(SCREEN_W - 8, 13, 0.8f, 0, 0xffd23c, s);
+}
+
+#ifdef CC_NET
+static void game_text(int x, int y, float size, uint32_t rgb, const char *s) {   // centred on x
+    game_text_at(x, y, size, 2, rgb, s);
 }
 
 // ---- Multiplayer: the Wi-Fi lobby, over the title ---------------------------------------
 // Host a game (this Vita is player 1) or join one heard on the same Wi-Fi, or one over the
 // internet by its game code or from the public games list (lobby.h); the host starts it once
-// someone has joined. Everyone then picks their knight at character select, with Cross.
+// someone has joined. Everyone then picks their knight at character select.
 // W_MODE: the host picks the game (Local Game's book of modes) before it starts
 enum { W_CLOSED, W_MENU, W_HOST, W_SCAN, W_CODE, W_JOINED, W_PUBLIC, W_MODE };
 // the menu's choices (the public ones only with a list server)
@@ -1605,7 +1634,7 @@ static int wifi_update(unsigned pressed) {
         int which = items[g_wifi.item];
         if (pressed & SCE_CTRL_UP) { g_wifi.item = (g_wifi.item + ni - 1) % ni; sound = 0; }
         if (pressed & SCE_CTRL_DOWN) { g_wifi.item = (g_wifi.item + 1) % ni; sound = 0; }
-        if (pressed & SCE_CTRL_CROSS) {
+        if (pressed & pad_accept()) {
             sound = 1;
             uint8_t *pr;
             int n = my_profile(&pr);
@@ -1617,17 +1646,17 @@ static int wifi_update(unsigned pressed) {
             else if (which == WI_PUBLIC) { g_wifi.page = W_PUBLIC; g_wifi.item = 0; g_wifi.refresh = 0; }
             else wifi_note(net.error);
         }
-        if (pressed & SCE_CTRL_CIRCLE) { g_wifi.page = W_CLOSED; sound = 1; }
+        if (pressed & pad_back()) { g_wifi.page = W_CLOSED; sound = 1; }
         break;
     }
     case W_HOST: {
         int n = wifi_players();
-        if (pressed & (SCE_CTRL_START | SCE_CTRL_CROSS)) {
+        if (pressed & (SCE_CTRL_START | pad_accept())) {
             sound = 1;
             if (n < 2) wifi_note("Waiting for someone to join first");
             else { g_wifi.page = W_MODE; audio_sfx_play("sound_player_select.wav", 1, 0, 0, NULL); return 2; }
         }
-        if (pressed & SCE_CTRL_CIRCLE) {
+        if (pressed & pad_back()) {
             net_leave();
             g_wifi.page = W_MENU;
             g_wifi.item = wifi_item_at(g_wifi.public ? WI_HOST_PUBLIC : WI_HOST);
@@ -1642,14 +1671,14 @@ static int wifi_update(unsigned pressed) {
         if (g_wifi.item >= n) g_wifi.item = n ? n - 1 : 0;
         if (n && (pressed & SCE_CTRL_UP)) { g_wifi.item = (g_wifi.item + n - 1) % n; sound = 0; }
         if (n && (pressed & SCE_CTRL_DOWN)) { g_wifi.item = (g_wifi.item + 1) % n; sound = 0; }
-        if (n && (pressed & SCE_CTRL_CROSS)) {
+        if (n && (pressed & pad_accept())) {
             sound = 1;
             uint8_t *pr;
             int len = my_profile(&pr);
             if (net_join(games[g_wifi.item].addr, pr, len)) { g_wifi.page = W_JOINED; g_wifi.back = wifi_item_at(WI_PUBLIC); }
             else { wifi_note(net.error); g_wifi.refresh = 0; }
         }
-        if (pressed & SCE_CTRL_CIRCLE) { g_wifi.page = W_MENU; g_wifi.item = wifi_item_at(WI_PUBLIC); sound = 1; }
+        if (pressed & pad_back()) { g_wifi.page = W_MENU; g_wifi.item = wifi_item_at(WI_PUBLIC); sound = 1; }
         break;
     }
     case W_SCAN: {
@@ -1658,17 +1687,17 @@ static int wifi_update(unsigned pressed) {
         if (g_wifi.item >= n) g_wifi.item = n ? n - 1 : 0;
         if (n && (pressed & SCE_CTRL_UP)) { g_wifi.item = (g_wifi.item + n - 1) % n; sound = 0; }
         if (n && (pressed & SCE_CTRL_DOWN)) { g_wifi.item = (g_wifi.item + 1) % n; sound = 0; }
-        if (n && (pressed & SCE_CTRL_CROSS)) {
+        if (n && (pressed & pad_accept())) {
             sound = 1;
             uint8_t *pr;
             int len = my_profile(&pr);
             if (net_join(hosts[g_wifi.item].addr, pr, len)) { g_wifi.page = W_JOINED; g_wifi.back = wifi_item_at(WI_SCAN); }
             else { wifi_note(net.error); net_scan(); }
         }
-        if (pressed & SCE_CTRL_CIRCLE) { net_leave(); g_wifi.page = W_MENU; g_wifi.item = wifi_item_at(WI_SCAN); sound = 1; }
+        if (pressed & pad_back()) { net_leave(); g_wifi.page = W_MENU; g_wifi.item = wifi_item_at(WI_SCAN); sound = 1; }
         break;
     }
-    case W_CODE:   // the system keyboard takes the code; Cross types it again, Circle goes back
+    case W_CODE:   // the system keyboard takes the code; accept types it again
         if (g_wifi.typing) {
             if (sceImeDialogGetStatus() != SCE_COMMON_DIALOG_STATUS_FINISHED) break;   // the dialog has the buttons
             if (!wifi_keyboard_done()) {   // cancelled: back to the menu (or to the code, if one was typed)
@@ -1684,11 +1713,11 @@ static int wifi_update(unsigned pressed) {
             else wifi_note(net.error);
             break;
         }
-        if (pressed & SCE_CTRL_CROSS) { sound = 1; wifi_keyboard_open(); }
-        if (pressed & SCE_CTRL_CIRCLE) { g_wifi.page = W_MENU; g_wifi.item = wifi_item_at(WI_CODE); sound = 1; }
+        if (pressed & pad_accept()) { sound = 1; wifi_keyboard_open(); }
+        if (pressed & pad_back()) { g_wifi.page = W_MENU; g_wifi.item = wifi_item_at(WI_CODE); sound = 1; }
         break;
     case W_JOINED:
-        if (pressed & SCE_CTRL_CIRCLE) { net_leave(); g_wifi.page = W_MENU; g_wifi.item = g_wifi.back; sound = 1; }
+        if (pressed & pad_back()) { net_leave(); g_wifi.page = W_MENU; g_wifi.item = g_wifi.back; sound = 1; }
         break;
     }
     wifi_listing();
@@ -2016,7 +2045,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
             tlast = tnow;
             if (menu_input(&controls, pressed, dt > 0.1f ? 0.1f : dt) != PM_OPEN) controls.open = 0;
         } else if (!panel) {
-            if (pressed & (SCE_CTRL_START | SCE_CTRL_CROSS)) {
+            if (pressed & (SCE_CTRL_START | pad_accept())) {
                 // left of the knights, over the (hidden, empty) news box
                 panel = cc_menu_attach(t, m->stage_w * 0.226f, m->stage_h * 0.635f);
                 if (!panel) break;   // no panel in this copy of the file: straight into the game
@@ -2042,13 +2071,13 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
             }
             char vmenu[256];
             int is_level;
-            if ((pressed & SCE_CTRL_CROSS) && mode == M_VOLLEY && !find_file("VMENU.swf", vmenu, sizeof vmenu, &is_level)) {
+            if ((pressed & pad_accept()) && mode == M_VOLLEY && !find_file("VMENU.swf", vmenu, sizeof vmenu, &is_level)) {
                 // the court picker comes from the PS3 version's files, not the PC's
                 message_text = "Volleyball needs VMENU.swf (from the PS3 game) in " DATA_DIR "game";
                 message = 30 * 5;
-                pressed &= ~SCE_CTRL_CROSS;
+                pressed &= ~pad_accept();
             }
-            if (pressed & SCE_CTRL_CROSS) {
+            if (pressed & pad_accept()) {
                 audio_sfx_play("sound_player_select.wav", 1, 0, 0, &controls);
                 static const int game_mode[CC_MODE_ITEMS] = {CC_MODE_STORY, CC_MODE_ARENA, CC_MODE_QUAFF, CC_MODE_VOLLEYBALL};
                 cc_game_mode = game_mode[mode];
@@ -2066,7 +2095,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
                 }
 #endif
                 break;
-            } else if (pressed & SCE_CTRL_CIRCLE) {   // back to the menu (the host: to the lobby)
+            } else if (pressed & pad_back()) {   // back to the menu (the host: to the lobby)
                 as_call_method(t, as_objv(&modes->obj), "removeMovieClip", 0, NULL);
                 modes = NULL;
 #ifdef CC_NET
@@ -2082,7 +2111,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
                 cc_menu_highlight(t, panel, g_menu_order[item]);
                 audio_sfx_play("sound_toggle_b.wav", 1, 0, 0, &controls);   // the menus' move sound
             }
-            if (pressed & SCE_CTRL_CROSS) {
+            if (pressed & pad_accept()) {
                 audio_sfx_play("sound_player_select.wav", 1, 0, 0, &controls);
                 int chosen = g_menu_order[item];
                 if (chosen == CC_MENU_PLAY) {   // which game: the book of modes, its hand on Castle Crashers
@@ -2217,6 +2246,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
             game_text(SCREEN_W / 2, SCREEN_H - 30, 1.1f, 0xffffff, g_wifi.note);
         }
 #endif
+        fps_draw();
         vita2d_end_drawing();
         vita2d_common_dialog_update();   // the system keyboard, when it's up (Join by Game Code)
         vita2d_swap_buffers();
@@ -2247,6 +2277,7 @@ int main(void) {
     sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
     log_open();
     log_line("cc_vita started");
+    read_enter_button();
     cc_custom_texture_from_file = custom_texture_from_file;
     cc_custom_free_texture = custom_free_texture;
     for (int i = 0, n = cc_custom_load_all(DATA_DIR "custom/"); i < n; i++)   // optional: painted characters
@@ -2321,6 +2352,10 @@ int main(void) {
             unsigned stride = vita2d_texture_get_stride(tex);
             for (int y = 0; y < a->h; y++) memcpy(dst + y * stride, a->rgba + (size_t)y * a->w * 4, (size_t)a->w * 4);
             a->tex = tex;
+            // copied to vita2d's pool for each picture, the next picture wrote over letters not
+            // drawn yet: the counter's came out in the game's texts
+            static GpuBlock glyphs = {-1, NULL};
+            if (!hostfont_upload(font, gpu_alloc, &glyphs)) log_line("no memory for the font's glyphs");
             as_render_set_font(font);
         }
     } else {
@@ -2449,25 +2484,26 @@ new_game:   // the title again after Exit to Main Menu
         if (debug && (pressed & SCE_CTRL_START)) break;
         if (debug && (pressed & SCE_CTRL_UP)) overlay = !overlay;
         // in a level and on the map, Start is the pause menu's (the executable's in the original)
-        int level = in_level(vm), on_map = !level && in_map(vm), select = !level && !on_map && in_select(vm);
+        int level = in_level(vm), on_map = !level && in_map(vm), select = !level && !on_map && cc_in_select(vm);
+        int jump_accepts = !level && cc_jump_accepts(vm, cached_movie("MAP.swf"));
         // the mini games: Start is the pause menu's too (Volleyball's team and court picker reads
         // only Cross, Circle and the directions), except at character select (its own menu)
         int mini = cc_game_mode != CC_MODE_STORY && !select;
-        uint32_t buttons = debug ? 0 : pad_buttons(&pad, level) | touch_buttons();
-        // character select: the Cross or Start that closed the menu isn't a pick until let go
+        uint32_t buttons = debug ? 0 : pad_buttons(&pad, level, jump_accepts) | touch_buttons();
+        // character select: the button that closed the menu isn't a pick until let go
         if (select_eat && !(held & select_eat)) select_eat = 0;
         if (select_eat) buttons = 0;
         if (leaving) pressed = buttons = others_start = 0;
-        // All You Can Quaff's title: Cross is its Start (the Vita's Start is the pause menu's)
+        // All You Can Quaff's title: the accept button is its Start (the Vita's is the pause menu's)
         int quaff_title = cc_quaff_title(vm);
-        if (quaff_title) buttons = cross_starts(buttons);
+        if (quaff_title) buttons = accept_starts(buttons);
         uint32_t no_start = (level || on_map || select || mini) && !quaff_title ? ~(1u << CCB_START) : ~0u;
         memset(cc_keys, 0, sizeof cc_keys);
         cc_port_keys(1, buttons & no_start);
         for (int i = 1; i < LOCAL_PADS; i++)
             if (g_pad_on[i] && !select_eat && !leaving) {
-                uint32_t b = pad_buttons(&g_pads[i], level);
-                cc_port_keys(i + 1, (quaff_title ? cross_starts(b) : b) & no_start);
+                uint32_t b = pad_buttons(&g_pads[i], level, jump_accepts);
+                cc_port_keys(i + 1, (quaff_title ? accept_starts(b) : b) & no_start);
             }
         int start_port = (pressed & SCE_CTRL_START) && !debug ? 1 : others_start;
         if (pause.open) {
@@ -2688,6 +2724,7 @@ new_game:   // the title again after Exit to Main Menu
                                   g_nmovies, g_gpu_bytes / 1048576.0, mallinfo().uordblks / 1048576.0,
                                   _newlib_heap_size_user >> 20, g_last_error);
         }
+        fps_draw();
         SceUInt64 swap_t0 = sceKernelGetProcessTimeWide();
         vita2d_end_drawing();
         vita2d_swap_buffers();

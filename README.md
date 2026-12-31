@@ -119,9 +119,13 @@ Tap the bubble. If `MAIN.swf` is missing, the app says so instead of starting. F
 
 Buttons can be remapped in Help & Options, then Controls.
 
+Menus follow the console's own confirm button. On a Japanese Vita, where the system confirms with Circle, Circle accepts and Cross goes back in every menu and on the map, and the on-screen prompts show it. In a fight nothing changes: Cross jumps and Circle uses the item.
+
+The small number in the top right corner is the frames shown per second (the game itself runs at 30).
+
 ## Settings
 
-Help & Options, then Settings: Music and SFX volume, Auto Potion, Item Switch (right stick, front or rear touch), HUD Size (Small to Extra Large), Menu Text Size (Normal to Extra Large), and on the title screen's Settings, FRESH Look (BETA).
+Help & Options, then Settings: Music and SFX volume, Auto Potion, Block / Magic (swaps the two shoulder buttons), Item Switch (right stick, front or rear touch), HUD Size (Small to Extra Large), Menu Text Size (Normal to Extra Large), and on the title screen's Settings, FRESH Look (BETA).
 
 ## Saves
 
@@ -154,7 +158,7 @@ The bubble and LiveArea art are made from the game's art, so they stay out of th
 
 ## Desktop harness
 
-`tools/hosttest.c` builds the engine for Linux or WSL and writes frames as PPM images, so changes can be checked without a Vita. Its options and environment variables are listed in [`HANDOFF.md`](HANDOFF.md), along with the project's current state and the facts that cost time to find.
+`tools/hosttest.c` builds the engine for Linux or WSL and writes frames as PPM images, so changes can be checked without a Vita. `tests/run.sh [GAME_DIR]` builds it in `build/host` and runs the tests; with your game folder it also checks the game's own files. Its options and environment variables are listed in [`HANDOFF.md`](HANDOFF.md), along with the project's current state and the facts that cost time to find.
 
 ## How it works
 
