@@ -1047,12 +1047,15 @@ static uint32_t accept_starts(uint32_t k) {
 // too), port 1 the first pad, ports 2-4 players 2-4. Player 1 is ports 0 and 1 together, in
 // case a plugin doesn't mirror its first pad on port 0. The Ext2 reads tell L1/R1 from L2/R2.
 
-// player 1's pad on the screens before the game; CC Bench presses through them
-static void pad_peek(SceCtrlData *pad) {
+// player 1's pad on the screens before the game; CC Bench presses through them, each once its files
+// (upto: the PRELOAD_ stage) are read, or after a minute
+static void pad_peek(SceCtrlData *pad, int upto) {
     sceCtrlPeekBufferPositive(0, pad, 1);
     if (!BENCH) return;
-    static int pictures;
-    const uint32_t held = bench_press_through(pictures++);
+    static int pictures, waited;
+    const int reading = (g_bg.state != BG_IDLE || g_npreloaded < upto) && waited < 60 * 60;
+    waited += reading;
+    const uint32_t held = reading ? 0 : bench_press_through(pictures++);
     pad->lx = pad->ly = pad->rx = pad->ry = 128;
     pad->buttons = (held >> CCB_START & 1 ? SCE_CTRL_START : 0) | (held >> CCB_ACCEPT & 1 ? pad_accept() : 0);
 }
@@ -1419,6 +1422,7 @@ static size_t g_bench_used;
 
 static void bench_line(const char *line) {
     log_line("%s", line);
+    if (g_bench.state != BENCH_PLAYING) log_flush();   // should the console stop, how far it got
     const size_t room = sizeof g_bench_text - g_bench_used;
     const int n = snprintf(g_bench_text + g_bench_used, room, "%s\n", line);
     if (n > 0 && (size_t)n < room) g_bench_used += n;
@@ -1544,13 +1548,13 @@ static void intro_screen(DrawList *vb) {
     as_def_fn(t, t->global, "ChangeMovie", intro_change_movie);
     g_intro_done = 0;
     SceCtrlData pad, old = {0};
-    pad_peek(&old);
+    pad_peek(&old, PRELOAD_INTRO);
     SceUInt64 prev = sceKernelGetProcessTimeWide(), acc = 0;
     const SceUInt64 tick_us = 1000000 / 30;
     int last = 0;
     while (!g_intro_done) {
         preload_step(PRELOAD_INTRO);   // the title's file while the intro plays
-        pad_peek(&pad);
+        pad_peek(&pad, PRELOAD_INTRO);
         if (pad.buttons & ~old.buttons & (SCE_CTRL_START | pad_accept())) break;
         old = pad;
         SceUInt64 now = sceKernelGetProcessTimeWide();
@@ -1587,6 +1591,10 @@ static void intro_screen(DrawList *vb) {
         bench_picture("intro");
     }
     vita2d_wait_rendering_done();
+    // Its meshes go as soon as the title loads a file. Skipped before its end, its last picture was
+    // drawn once more by the title from what was in that memory by then: a GPU that never finished,
+    // and the whole console stood still.
+    render_begin(vb);
     audio_sfx_stop(NULL);
     if (cc_music_stop) cc_music_stop();
     memset(cc_keys, 0, sizeof cc_keys);
@@ -2221,9 +2229,9 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
     cc_game_mode = CC_MODE_STORY;
     static Pause controls;   // Help & Options: the pause menu's Help & Options list and its books
     SceCtrlData pad, old = {0};
-    pad_peek(&old);
+    pad_peek(&old, PRELOAD_TITLE);
     const SceUInt64 tick_us = 1000000 / 30;
-    SceUInt64 prev = sceKernelGetProcessTimeWide(), acc = from_game ? tick_us : 0;   // (no black first frame)
+    SceUInt64 prev = sceKernelGetProcessTimeWide(), acc = tick_us;   // (its own first picture: no black one)
     unsigned frame = 0;
     for (;;) {
         preload_step(PRELOAD_TITLE);
@@ -2231,7 +2239,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
             vignettes = cc_title_vignettes(t, vita_loader(NULL, "MENU_VIGNETTES.swf"));
         // the loading screen lets go once they're in (or after 20 s: not read, the heap too full)
         if (cc_loading_hold && (vignettes || ++hold_frames > 60 * 20)) cc_loading_hold = 0;
-        pad_peek(&pad);
+        pad_peek(&pad, PRELOAD_TITLE);
         unsigned pressed = pad.buttons & ~old.buttons;
         int ly = pad.ly - 128, lx = pad.lx - 128, oly = old.ly - 128, olx = old.lx - 128;
         if (ly < -80 && oly >= -80) pressed |= SCE_CTRL_UP;   // the stick moves once per push

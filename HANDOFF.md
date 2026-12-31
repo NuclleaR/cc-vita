@@ -564,5 +564,10 @@ GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own fi
   those pictures count for nothing else. After a level its last picture is drawn again without the
   pictures, the small shapes, the large ones (a sixteenth of the screen or more), with nothing
   filled. In Vita3K the GPU's times mean nothing; the counts and the way through are right.
+- Its first run on a real Vita stopped the whole console after the intro, and found a bug of the
+  game's: skipped before MENU.swf was read, the intro's last picture was drawn once more by the
+  title, from meshes already freed (render_begin at the end of intro_screen now). In Vita3K such a
+  picture takes 24 s; with a card as fast as the PC's it never happens, so a delay in bg_thread is
+  needed to see it. bench presses on only once a screen's files are read.
 - Its log is bench_log.txt; the save, achievements, settings and log.txt are not written.
 - Tests: bench_test.c (with GAME_DIR it plays levels 11, 9 and 7 on the PC, twice the same).
