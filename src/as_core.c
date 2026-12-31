@@ -1412,6 +1412,7 @@ void as_free(AsVm *vm) {
         vm->heap = g->next;
         if (!g->permanent) free_gc(g);
     }
+    as_queue_drop();   // else the next game would run the scripts of clips just freed
     free(vm->queue);
     free(vm);
 }

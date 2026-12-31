@@ -154,6 +154,11 @@ extern void (*cc_music_stop)(void);
 void cc_loading_attach(AsVm *vm);
 int cc_loading_cover(AsVm *vm);     // Exit to Main Menu: 1 once the loading screen covers the game
 void cc_loading_reveal(AsVm *vm);   // the title starts under it, and it plays its exit
+// between the two, while the title's files are read: a game of nothing but the loading screen, from
+// where the last one left it (NULL without LOADING.swf); a frame of it; its end, for the title's
+AsVm *cc_loading_wait(AsLoader loader);
+void cc_loading_wait_tick(AsVm *vm);
+void cc_loading_wait_end(AsVm *vm);
 int cc_loading_busy(AsVm *vm);      // the loading screen is showing
 extern int cc_loading_hold;         // set: it stays covering (the app's own files still loading)
 #endif

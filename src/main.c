@@ -1943,14 +1943,74 @@ static void vignette_rt_draw(AsMc *vignettes, Mat m, RecolourCache *cache) {
     vita2d_wait_rendering_done();   // the texture is read by the next scene (as the heat haze's)
 }
 
+// Exit to Main Menu, the game gone: the title's two big files are read on the other thread, as a
+// level's, and the loading screen goes on meanwhile. Read by the title itself, on this thread, they
+// had the screen standing still for 12-15 s. What isn't read here (no thread, no LOADING.swf) the
+// title still reads itself.
+static void title_files_wait(DrawList *vb, RecolourCache *cache, void *cache_mem, size_t cache_bytes) {
+    char path[256];
+    int is_level;
+    const int scenes = find_file("MENU_VIGNETTES.swf", path, sizeof path, &is_level);
+    // the scenes' texture before anything else loads: made after the menu and the scenes, it
+    // found no hole its size in video memory the 2 MB mesh blocks had cut up (a white title)
+    if (scenes) vignette_rt_make();
+    AsVm *w = cc_loading_wait(vita_loader);
+    const SceUInt64 tick_us = 1000000 / 30, start = sceKernelGetProcessTimeWide();
+    SceUInt64 prev = start, acc = tick_us, longest = 0;   // (no black first frame)
+    int pictures = 0;
+    for (int i = 0; i < 1 + scenes; i++) {
+        if (i == 1) {   // room in video memory for the scenes
+            for (int j = 0; j < (int)(sizeof g_title_movers / sizeof *g_title_movers); j++)
+                movie_meshes_move(g_title_movers[j], 0, cache, cache_mem, cache_bytes);
+            acc = tick_us;   // the cache started over: a new picture
+        }
+        while (vita_prefetch(NULL, i ? "MENU_VIGNETTES.swf" : "MENU.swf")) {
+            if (!w) { sceKernelDelayThread(1000); continue; }
+            SceUInt64 now = sceKernelGetProcessTimeWide();
+            if (now - prev > longest) longest = now - prev;
+            acc += now - prev;
+            prev = now;
+            if (acc > 2 * tick_us) acc = 2 * tick_us;
+            int ticked = 0;
+            while (acc >= tick_us) {
+                cc_loading_wait_tick(w);
+                as_gc(w);
+                acc -= tick_us;
+                ticked = 1;
+            }
+            if (ticked) {
+                if (cache->used > cache->cap * 9 / 10 || cache->entries * 4 >= cache->table_size * 3) {
+                    vita2d_wait_rendering_done();
+                    recolour_cache_free(cache);
+                    recolour_cache_init(cache, cache_mem, cache_bytes);
+                }
+                float k = SCREEN_W / w->root->movie->stage_w;
+                render_begin(vb);
+                as_render_mc(w->root, (Mat){k / 20, 0, 0, k / 20, 0, 0}, CX_IDENTITY, vb);
+            }
+            vita2d_set_clear_color(RGBA8(0, 0, 0, 255));
+            vita2d_start_drawing();
+            vita2d_clear_screen();
+            draw_list(vb);
+            vita2d_end_drawing();
+            vita2d_swap_buffers();
+            pictures++;
+        }
+    }
+    vita2d_wait_rendering_done();
+    if (w) cc_loading_wait_end(w);
+    render_begin(vb);
+    if (sceKernelGetProcessTimeWide() - prev > longest) longest = sceKernelGetProcessTimeWide() - prev;   // the last file's upload
+    EXIT_TRACE("exit: title's files read in %u ms, %d pictures meanwhile, the longest %u ms", since_ms(start), pictures,
+               (unsigned)(longest / 1000));
+}
+
 // 1: a Wi-Fi game was started (net.state NET_PLAYING), 0: Local Game
 // from_game: back from Exit to Main Menu, under the loading screen, which then goes out over it
 static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, size_t cache_bytes, int from_game) {
-    // the scenes' texture before anything else loads: made after the menu and the scenes, it
-    // found no hole its size in video memory the 2 MB mesh blocks had cut up (a white title)
     char art_path[256];
     int art_level;
-    if (from_game && find_file("MENU_VIGNETTES.swf", art_path, sizeof art_path, &art_level)) vignette_rt_make();
+    if (from_game) title_files_wait(vb, cache, cache_mem, cache_bytes);
     Movie *m = vita_loader(NULL, "MENU.swf");
     if (!m) return 0;
     // the mode book's borrowed pictures, now rather than when Local Game opens it (a hitch)
@@ -1970,16 +2030,12 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
     as_render_init(t);
     t->root = as_mc_new(t, m, &m->root, NULL, 0);
     cc_native_root_functions(t, &t->root->obj);
-    // the PC's moving scenes behind the menu, when its MENU_VIGNETTES.swf is there (read during
-    // the intro; back from a game, under the loading screen)
     // the PC's moving scenes behind the menu, when its MENU_VIGNETTES.swf is there: read in the
     // background under the loading screen after the intro (they come in once read, the painted
-    // scene is off from the start); back from a game, read now under the loading screen
+    // scene is off from the start); back from a game, title_files_wait has read them
     AsMc *vignettes = NULL;
     int vignette_file = find_file("MENU_VIGNETTES.swf", art_path, sizeof art_path, &art_level);
     if (vignette_file && from_game) {
-        for (int i = 0; i < (int)(sizeof g_title_movers / sizeof *g_title_movers); i++)
-            movie_meshes_move(g_title_movers[i], 0, cache, cache_mem, cache_bytes);
         Movie *v = vita_loader(NULL, "MENU_VIGNETTES.swf");
         if (v) vignettes = cc_title_vignettes(t, v);
     }

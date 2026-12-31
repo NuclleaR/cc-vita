@@ -318,6 +318,7 @@ AsMc *as_mc_place_foreign(AsVm *vm, AsMc *parent, const Movie *m, int cid, Mat m
 void as_tick(AsVm *vm);                               // one frame of the whole tree
 void as_tick_clip(AsVm *vm, AsMc *mc);                // one frame of one clip only
 void as_drain(AsVm *vm);                              // run the frame scripts a goto queued, now
+void as_queue_drop(void);                             // forget them: their game is being freed
 AsVal as_mc_get_prop(AsVm *vm, AsMc *mc, int index);
 void as_mc_set_prop(AsVm *vm, AsMc *mc, int index, AsVal v);
 int as_mc_prop_index(const char *name);               // "_x" -> 0, ... ; -1 if not a clip property
