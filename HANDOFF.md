@@ -565,6 +565,21 @@ GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own fi
   them in tiles, on the Vita that is sceGxmTextureInitSwizzled.)
 - 960 / stage_w is 1 in whole numbers: a test drew the game at 848 across and had other sizes.
 
+## The Marsh's big helper, and scripts without an end (2026-12-31)
+- unclejahjah/cc-vita issue 6: the game goes on level 60 (the Marsh), before the boss. The dump is a
+  data abort in disp_insert: realloc gave NULL, the heap was full. Nearly all the clips of
+  one character in the dump's pages were born and removed in that one tick.
+- The intro makes a helper beefy (loader.v1) and gives him f_NPCWalk. The load script of
+  "beefy_stand" is fp_StandSettings (no health: "beefy_die"), fp_Character, f_BeefyChain.
+  f_BeefyEnemyWalk does nothing for the dead, f_NPCWalk stood him up again, and so on. Now
+  native_npc_walk (cc_native.c) leaves a dead beefy one alone: he plays "beefy_die" and is gone.
+- Any such chain is cut off after 100 links (MAX_LINKS in as_mc.c, "scripts without an end in one
+  tick" in the log). Without that the memory fills: clips are only collected between ticks. The
+  longest chain on the 60 levels, played with their waves, has 5.
+- This changes what the game computes (a dead beefy helper lies down instead of walking on), so
+  whoever plays along over Wi-Fi needs it too.
+- Tests: endless_test.c (a movie of its own), helper_test.c (with GAME_DIR: the level's own intro).
+
 ## CC Bench (2026-12-31)
 - `cmake -DCC_BENCH=ON` makes an app of its own (CCRV00002) that plays levels by itself, after the
   3DS port's bench. src/bench.c: what to play (bench.cfg), what player 1 holds, the report; main.c

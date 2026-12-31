@@ -269,6 +269,21 @@ static AsVal native_spawn_bear(AsVm *vm, AsVal this_, int argc, AsVal *argv) {
     return r;
 }
 
+// ---- f_NPCWalk(zone): a big helper without health stays down -----------------------------
+// The boss's intro on level 60 (the Marsh) makes a helper beefy and gives him f_NPCWalk to walk
+// with. The load script of "beefy_stand" looks at his health, which with none left puts him in
+// "beefy_die", and then calls his walk. A big enemy's (f_BeefyEnemyWalk) does nothing for the
+// dead; f_NPCWalk went on, and by his prey it stood him up: "beefy_stand" again, all within one
+// tick, until the memory was full (issue 6 of unclejahjah/cc-vita). Helpers of the usual size have
+// no walk in the load script of "stand": theirs is as it was.
+static AsVal native_npc_walk(AsVm *vm, AsVal this_, int argc, AsVal *argv) {
+    AsVal zone = ARG(0);
+    if (zone.t == V_OBJ && as_tobool(vm, as_get(vm, zone, as_atom(vm, "beefy"))) &&
+        !as_tobool(vm, as_get(vm, zone, as_atom(vm, "alive"))))
+        return as_undef();
+    return as_call_script(vm, this_, argc, argv);
+}
+
 // ---- enemies back inside the Necromancer's room -----------------------------------------
 // A beefy enemy there walked out over the back wall into the sky now and then (Jah
 // 2026-11-03; not caught on the PC). Players outside the walls are warped back in by
@@ -1122,6 +1137,7 @@ void cc_native_init(AsVm *vm) {
     as_override(vm, "f_GetDefaultWeapon", native_get_default_weapon);
     as_override(vm, "f_GetButtonArt", native_get_button_art);
     as_override(vm, "f_SpawnBear", native_spawn_bear);
+    as_override(vm, "f_NPCWalk", native_npc_walk);
     A_aBSP = as_atom(vm, "a_BSP");
     A_wl = as_atom(vm, "bsp_working_line");
     A_x1 = as_atom(vm, "x1");
