@@ -85,6 +85,8 @@ typedef struct {
     int nbfills;               // bitmap fills, drawn after the colour mesh
     BitmapFill *bfills;
     int tessellated;
+    int has_edge;
+    float edge[4];             // the file's own word on how large it is: min x, min y, max x, max y (twips)
     int has_box;               // tag 148 trigger box: no outlines, only this extent
     float box[4];              // min x, min y, max x, max y (twips)
     Bitmap *picture;           // and what the 2026 build has in it (skies, smoke, menu art), or NULL

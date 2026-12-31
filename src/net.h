@@ -27,7 +27,9 @@
 #define NET_MAX_DELAY 15       // the most, however far away someone is (half a second)
 #define NET_CODE_LEN 7
 #define NET_NAME 32
-#define NET_VERSION 7        // both sides must have the same: the frame format and the game code
+// Both sides must have the same: the frame format and the game code. (8: a shape is as large as its file
+// says, and the enemies come back over the wall by the game's own tick. The New 3DS port has the same 8.)
+#define NET_VERSION 8
 
 // One player's part of a frame.
 typedef struct {

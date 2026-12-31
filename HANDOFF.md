@@ -354,6 +354,19 @@ and Help & Options; Host a game / Join a game (hosts found by UDP broadcast on t
   50+-15 ms each way: host 1, joiner 5-7 (was 3/6). tools: a lag proxy (Python, delays TCP+UDP both ways) checked 200 ms. hosttest: NET_CODE, NET_DELAY,
   UPNP_ROUTER (and a pretend router was used to test it: SSDP + SOAP in Python).
 
+### Playing with a New 3DS (2026-12-31, NET_VERSION 8)
+- The New 3DS port runs on this engine and speaks this protocol; its files are the 2026 build's, with
+  the shapes cut into triangles on the PC. Two things had to be made the same (tests/together_test.c):
+  - `render_shape_bounds` gives the size the file states (`Shape.edge`), not the triangles' extent:
+    scripts read it (_width, hitTest), and the two are often a part of a pixel apart.
+  - `cc_enemies_back_inside` (LEVEL56) goes by `vm->tick`, not by a counter that also ran in earlier
+    games. Two Vitas could have come apart by it, too.
+- Checked on the PC only: both engines on all 60 levels, 6000 ticks each, the same random state and
+  players (the 3DS project's check, before pictures were made smaller here); this one with the original
+  files against the 3DS program over the network, in both roles. Not on hardware yet.
+- NET_VERSION 8 can't join a 7, so not the upstream's builds either. Whoever changes what the game
+  computes changes it in both ports and raises the version in both.
+
 ### Bears walking along the top of Tall Grass Field (2026-10-27, thread "Fix bears leaving grassy fields")
 - LEVEL20 = Tall Grass Field. The bear boss (`boss` clip, cid 368, at 769,-346) sends helpers
   from `main.right + 150` at `_parent._y + random(200)` (-346..-147). During the boss entrance
