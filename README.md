@@ -139,6 +139,8 @@ Progress, characters and unlocks are kept in `ux0:data/CastleCrashers/save.dat`,
 
 Wi-Fi co-op Vita to Vita, and online co-op by game code (the host's router needs UPnP), up to 4 players. Every player needs the same version. Custom characters and pets are off in Wi-Fi and online games. On a Vita TV, extra controllers can join local co-op.
 
+A New 3DS with our port of the game can play along on the same Wi-Fi, if both have the same network version (`NET_VERSION` in `src/net.h`). Best open the game on the 3DS and join it on the Vita.
+
 ## Not working
 
 - Trophies.

@@ -315,6 +315,9 @@ static Shape *parse_shape(const uint8_t *d, size_t len, size_t pos, int code) {
     int32_t r[4];
     rect(&b, r);
     if (ver == 4) { rect(&b, r); u8(&b); }
+    s->has_edge = 1;
+    s->edge[0] = (float)r[0]; s->edge[1] = (float)r[2];
+    s->edge[2] = (float)r[1]; s->edge[3] = (float)r[3];
     FillTable fills = read_fills(&b, ver);
     LineTable lines = read_lines(&b, ver);
     parse_records(&b, ver, fills, lines, s);

@@ -642,7 +642,10 @@ void render_char(Movie *mv, int cid, Mat m, CXform cx, int tick, DrawList *out) 
     emit_char(mv, cid, m, cx, tick, out);
 }
 
+// (The scripts decide by it, so every console of a co-op game needs the same: what the file says, and
+// not what this one's triangles come to. The two are often a part of a pixel apart.)
 const float *render_shape_bounds(Shape *s) {
+    if (s->has_edge) return s->edge;
     tessellate_shape(s, NULL);
     return s->mesh.bounds;
 }

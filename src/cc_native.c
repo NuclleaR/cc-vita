@@ -289,10 +289,10 @@ static AsVal native_npc_walk(AsVm *vm, AsVal this_, int argc, AsVal *argv) {
 // 2026-11-03; not caught on the PC). Players outside the walls are warped back in by
 // f_CheckInsideBSP; enemies never are. Here, twice a second, an enemy with no wall above it
 // and one below (over the top wall) is put just under that wall. This room's waves all
-// appear inside it, so nobody walking in from off screen is caught.
+// appear inside it, so nobody walking in from off screen is caught. (By the game's own tick:
+// consoles that play together have had other games before this one.)
 void cc_enemies_back_inside(AsVm *vm) {
-    static int tick;
-    if (++tick % 15) return;
+    if (vm->tick % 15) return;
     if (as_tonum(vm, as_get(vm, as_objv(&vm->root->obj), as_atom(vm, "level"))) != 56) return;
     AsVal game = game_clip(vm), set_xy = as_get(vm, as_objv(&vm->root->obj), as_atom(vm, "f_SetXY"));
     if (set_xy.t != V_OBJ) return;
