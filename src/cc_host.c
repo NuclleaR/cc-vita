@@ -673,8 +673,15 @@ static unsigned ach_bits;
 static int ach_new;
 static char ach_path[256];
 
-const char *cc_achievement_name(int id) { return id >= 1 && id <= CC_ACHIEVEMENTS ? ACH[id][0] : ""; }
-const char *cc_achievement_how(int id) { return id >= 1 && id <= CC_ACHIEVEMENTS ? ACH[id][1] : ""; }
+static const char *ach_text(int id, int how) {
+    if (id < 1 || id > CC_ACHIEVEMENTS) return "";
+    char key[32];
+    snprintf(key, sizeof key, "vita.ach.%d.%s", id, how ? "how" : "name");
+    return strtab_say(key, ACH[id][how]);
+}
+
+const char *cc_achievement_name(int id) { return ach_text(id, 0); }
+const char *cc_achievement_how(int id) { return ach_text(id, 1); }
 unsigned cc_achievements(void) { return ach_bits; }
 int cc_achievement_take_new(void) { int id = ach_new; ach_new = 0; return id; }
 

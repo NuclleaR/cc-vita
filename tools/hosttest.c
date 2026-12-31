@@ -22,6 +22,7 @@
 #include "../src/weapon_look.h"
 #include "../src/pause_menu.h"
 #include "../src/help_book.h"
+#include "../src/language.h"
 #include "../src/strtab.h"
 #include "../src/swf.h"
 #include "../src/net.h"
@@ -191,6 +192,28 @@ static int sprite_mode(int argc, char **argv) {
 static int btn_style(void) {
     const char *v = getenv("CC_PS_BUTTONS");
     return !strcmp(v, "dark") ? CC_BTN_STYLE_DARK : !strcmp(v, "coloured") ? CC_BTN_STYLE_COLOURED : CC_BTN_STYLE_GREY;
+}
+
+// The words and their font: CC_STRINGS=file[,file...] (strings_en.txt from extract_strings.py,
+// strings_help_en.txt), CC_FONT_DIR: the PC copy's data/fonts, CC_LETTERS: letters.bin made by
+// tools/draw_letters.py, CC_LANGUAGE=uk: that translation (data/text, run from the repository)
+static void load_words(void) {
+    char files[1024], err[256];
+    snprintf(files, sizeof files, "%s", getenv("CC_STRINGS") ? getenv("CC_STRINGS") : "");
+    for (char *p = strtok(files, ","); p; p = strtok(NULL, ",")) printf("strings: %d loaded\n", strtab_load(p));
+    if (getenv("CC_LANGUAGE")) {
+        printf("translation: %d loaded\n", cc_language_load("data/text/"));
+        cc_language_set(NULL, cc_language_of(getenv("CC_LANGUAGE")));
+    }
+    if (!getenv("CC_FONT_DIR")) return;
+    char fnt[600], dds[600];
+    snprintf(fnt, sizeof fnt, "%s/synjUnicode_20.fnt", getenv("CC_FONT_DIR"));
+    snprintf(dds, sizeof dds, "%s/synjUnicode_20_0.dds", getenv("CC_FONT_DIR"));
+    HostFont *hf = hostfont_load(fnt, dds, getenv("CC_LETTERS"), err, sizeof err);
+    if (!hf) { printf("font: %s\n", err); return; }
+    printf("font: size %d, line %d, base %d, %d letters, atlas %dx%d\n", hf->size, hf->line_height, hf->base, hf->nglyphs, hf->atlas.w,
+           hf->atlas.h);
+    as_render_set_font(hf);
 }
 
 // Several clips' first frames in a row: --clips file.swf cid,cid,... out_prefix [cell_px] [art_px]
@@ -393,25 +416,10 @@ static int as_mode(int argc, char **argv) {
     if (getenv("CC_SAVE") && !cc_storage_load(getenv("CC_SAVE")))
         printf("  couldn't read save %s\n", getenv("CC_SAVE"));
     as_render_init(vm);
-    if (getenv("CC_STRINGS")) {   // strings_en.txt from extract_strings.py
-        extern int strtab_load(const char *path);
-        printf("strings: %d loaded\n", strtab_load(getenv("CC_STRINGS")));
-    }
     cc_music_play = host_music;
     cc_music_stop = host_music_stop;
     vm->sound_start = host_sound;
-    if (getenv("CC_FONT_DIR")) {   // the PC copy's data/fonts
-        char fnt[600], dds[600], err[256];
-        snprintf(fnt, sizeof fnt, "%s/synjUnicode_20.fnt", getenv("CC_FONT_DIR"));
-        snprintf(dds, sizeof dds, "%s/synjUnicode_20_0.dds", getenv("CC_FONT_DIR"));
-        HostFont *hf = hostfont_load(fnt, dds, err, sizeof err);
-        if (hf) {
-            printf("font: size %d, line %d, base %d, atlas %dx%d\n", hf->size, hf->line_height, hf->base, hf->atlas.w, hf->atlas.h);
-            as_render_set_font(hf);
-        } else {
-            printf("font: %s\n", err);
-        }
-    }
+    load_words();
     // NET_MODE=host|join: a Wi-Fi game over this PC's network with other hosttests (see
     // HANDOFF.md). NET_WAIT=n: the host starts once n players are in; NET_ADDR: the host's
     // address for join (default 127.0.0.1); CC_PAD="frame:CCB bit[:hold],..." this copy's
@@ -1030,14 +1038,7 @@ static int pause_mode(int argc, char **argv) {
     Movie *m = swf_load(argv[2], err, sizeof err);
     if (!m) { fprintf(stderr, "%s\n", err); return 1; }
     cc_buttons_playstation(m, CC_BTN_STYLE_GREY);
-    if (getenv("CC_FONT_DIR")) {
-        char fnt[600], dds[600];
-        snprintf(fnt, sizeof fnt, "%s/synjUnicode_20.fnt", getenv("CC_FONT_DIR"));
-        snprintf(dds, sizeof dds, "%s/synjUnicode_20_0.dds", getenv("CC_FONT_DIR"));
-        HostFont *hf = hostfont_load(fnt, dds, err, sizeof err);
-        if (hf) as_render_set_font(hf);
-        else printf("font: %s\n", err);
-    }
+    load_words();
     W = 960; H = 544;
     static uint8_t back[960 * 544 * 3];
     FILE *bf = argc > 4 ? fopen(argv[4], "rb") : NULL;
@@ -1084,15 +1085,7 @@ static int help_mode(int argc, char **argv) {
     Movie *m = swf_load(argv[2], err, sizeof err);
     if (!m) { fprintf(stderr, "%s\n", err); return 1; }
     cc_buttons_playstation(m, CC_BTN_STYLE_GREY);
-    if (getenv("CC_FONT_DIR")) {
-        char fnt[600], dds[600];
-        snprintf(fnt, sizeof fnt, "%s/synjUnicode_20.fnt", getenv("CC_FONT_DIR"));
-        snprintf(dds, sizeof dds, "%s/synjUnicode_20_0.dds", getenv("CC_FONT_DIR"));
-        HostFont *hf = hostfont_load(fnt, dds, err, sizeof err);
-        if (hf) as_render_set_font(hf);
-        else printf("font: %s\n", err);
-    }
-    if (getenv("CC_STRINGS")) printf("strings: %d\n", strtab_load(getenv("CC_STRINGS")));
+    load_words();
     if (getenv("CC_FRESHLOGO")) {   // CC_FRESHLOGO=FRESHLOGO.swf: its sticker on Settings' FRESH row
         help_book_fresh_logo = swf_load(getenv("CC_FRESHLOGO"), err, sizeof err);
         if (help_book_fresh_logo) render_tessellate_all(help_book_fresh_logo);
@@ -1132,13 +1125,14 @@ static int help_mode(int argc, char **argv) {
         help_book_open(&hb, book, 7, 10, 1, getenv("HB_NO_FRESH") ? -1 : 1);
         if (book == HB_SETTINGS && getenv("HB_ROW")) hb.row = atoi(getenv("HB_ROW"));
         if (getenv("HB_HUD")) hb.hud_size = atoi(getenv("HB_HUD"));
+        hb.language = cc_language();
         hb.achieved = 1 << 2 | 1 << 4 | 1 << 7 | 1 << 11;
-        int pages = book == HB_HOWTO ? HB_HOWTO_PAGES : book == HB_CONTROLS || book == HB_SETTINGS ? 2 : 1;
+        int pages = book == HB_HOWTO ? HB_HOWTO_PAGES : 2;
         for (int pg = 0; pg < pages; pg++) {
             int sound;
             if (book == HB_SETTINGS && pg == 1) {   // Item Switch chosen, on front touch
-                unsigned keys[] = {HB_UP, HB_RIGHT};
-                for (int i = 0; i < 2; i++) help_book_update(&hb, keys[i], 1 / 60.0f, &sound);
+                hb.row = HB_ROW_ITEM_SWITCH;
+                help_book_update(&hb, HB_RIGHT, 1 / 60.0f, &sound);
             }
             if (book == HB_CONTROLS && pg == 1) {   // Square chosen, and Jump moved onto it
                 unsigned keys[] = {HB_DOWN, HB_DOWN, HB_DOWN, HB_RIGHT, HB_RIGHT};
@@ -1154,6 +1148,7 @@ static int help_mode(int argc, char **argv) {
             rasterise(&vb);
             printf("%d: book %d page %d%s\n", shot, book, hb.page, cc_bind_is_default() ? "" : " (buttons moved)");
             write_frame(argv[3], shot++);
+            if (book == HB_ACHIEVEMENTS && !pg) help_book_update(&hb, HB_NEXT, 1 / 60.0f, &sound);
             if (book == HB_HOWTO && pg + 1 < pages) {   // a picture mid-turn on the first turn
                 help_book_update(&hb, HB_NEXT, 1 / 60.0f, &sound);
                 if (pg == 0) {
@@ -1172,22 +1167,27 @@ static int help_mode(int argc, char **argv) {
         }
     }
     {   // the Wi-Fi lobby's pages (as main.c builds them)
-        static const char *menu[] = {"Host a Game", "Host a Public Game", "Join on this Wi-Fi", "Join by Game Code", "Public Games"};
+        const char *menu[] = {strtab_say("vita.wifi.host", "Host a Game"), strtab_say("vita.wifi.host_public", "Host a Public Game"),
+                              strtab_say("vita.wifi.join_wifi", "Join on this Wi-Fi"),
+                              strtab_say("vita.wifi.join_code", "Join by Game Code"),
+                              strtab_say("vita.wifi.public_games", "Public Games")};
+        const char *back_word = strtab_say("help.back", "Back");
         HbPage pages[6] = {{0}};
-        pages[0] = (HbPage){.title = "Multiplayer", .nlines = 5, .chosen = 4, .code_chosen = -1,
-                            .note = "Games anyone can join, from all over.",
-                            .accept = "Select", .back = "Back"};
+        pages[0] = (HbPage){.title = strtab_say("vita.wifi.title", "Multiplayer"), .nlines = 5, .chosen = 4, .code_chosen = -1,
+                            .note = strtab_say("vita.wifi.about_list", "Games anyone can join, from all over."),
+                            .accept = strtab_say("vita.wifi.select", "Select"), .back = back_word};
         for (int i = 0; i < 5; i++) pages[0].line[i] = menu[i];
-        pages[1] = (HbPage){.title = "Your Game", .nlines = 4, .chosen = -1, .code = "A88M-AS9",
-                            .code_chosen = -1, .code_line = 4, .note = "Game code: friends over the internet join with it",
-                            .accept = "Play", .back = "Close"};
+        pages[1] = (HbPage){.title = strtab_say("vita.wifi.your_game", "Your Game"), .nlines = 4, .chosen = -1, .code = "A88M-AS9",
+                            .code_chosen = -1, .code_line = 4,
+                            .note = strtab_say("vita.wifi.code_note", "Game code: friends over the internet join with it"),
+                            .accept = strtab_say("vita.wifi.play", "Play"), .back = strtab_say("vita.wifi.close", "Close")};
         pages[1].line[0] = "1   Jah  (you)";
         pages[1].line[1] = "2   PC";
         pages[1].line[2] = "3   waiting...";
         pages[1].line[3] = "4   waiting...";
-        pages[2] = (HbPage){.title = "Join by Game Code", .chosen = -1, .code = "A88M-A  ", .code_chosen = -1,
-                            .code_line = 1, .note = "Type in the game code the host's Multiplayer page shows",
-                            .accept = "Type Code", .back = "Back"};
+        pages[2] = (HbPage){.title = menu[3], .chosen = -1, .code = "A88M-A  ", .code_chosen = -1, .code_line = 1,
+                            .note = strtab_say("vita.wifi.code_help", "Type in the game code the host's Multiplayer page shows"),
+                            .accept = strtab_say("vita.wifi.type_code", "Type Code"), .back = back_word};
         pages[3] = (HbPage){.title = "Join on this Wi-Fi", .nlines = 2, .chosen = 1, .code_chosen = -1, .accept = "Join",
                             .back = "Back"};
         pages[3].line[0] = "Jah   1/4";

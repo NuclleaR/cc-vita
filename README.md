@@ -125,7 +125,11 @@ The small number in the top right corner is the frames shown per second (the gam
 
 ## Settings
 
-Help & Options, then Settings: Music and SFX volume, Auto Potion, Block / Magic (swaps the two shoulder buttons), Item Switch (right stick, front or rear touch), HUD Size (Small to Extra Large), Menu Text Size (Normal to Extra Large), and on the title screen's Settings, FRESH Look (BETA).
+Help & Options, then Settings: Music and SFX volume, Auto Potion, Block / Magic (swaps the two shoulder buttons), Item Switch (right stick, front or rear touch), HUD Size (Small to Extra Large), Menu Text Size (Normal to Extra Large), Language (English, Ukrainian), and on the title screen's Settings, FRESH Look (BETA).
+
+### Ukrainian
+
+The Ukrainian texts and letters come with the app: no other files are needed for them. The letters go with the font from your own copy, so `fonts/` has to be there. Texts that are part of the game's pictures stay in English.
 
 ## Saves
 
@@ -150,7 +154,7 @@ cmake ..
 make
 ```
 
-This builds `cc_vita.vpk`.
+This builds `cc_vita.vpk`. Python 3 is needed, too: it draws the Ukrainian letters.
 
 ### LiveArea art
 
@@ -158,7 +162,9 @@ The bubble and LiveArea art are made from the game's art, so they stay out of th
 
 ## Desktop harness
 
-`tools/hosttest.c` builds the engine for Linux or WSL and writes frames as PPM images, so changes can be checked without a Vita. `tests/run.sh [GAME_DIR]` builds it in `build/host` and runs the tests; with your game folder it also checks the game's own files. Its options and environment variables are listed in [`HANDOFF.md`](HANDOFF.md), along with the project's current state and the facts that cost time to find.
+`tools/hosttest.c` builds the engine for Linux or WSL and writes frames as PPM images, so changes can be checked without a Vita. Its options and environment variables are listed in [`HANDOFF.md`](HANDOFF.md), along with the project's current state and the facts that cost time to find.
+
+`tests/run.sh` builds it and runs the tests (gcc and Python 3). `tests/run.sh GAME_DIR`, with the folder you copied to the Vita, also checks the menus with the game's own font and art, and the buttons in the game's own files.
 
 ## How it works
 
@@ -166,6 +172,7 @@ The bubble and LiveArea art are made from the game's art, so they stay out of th
 - `src/as_*.c` is an ActionScript 1/2 interpreter that runs the game's own scripts. The parts of the game that live in `castle.exe` (menus, pause menu, saves, natives the scripts call) are reimplemented in `src/cc_host.c`, `src/cc_native.c`, `src/pause_menu.c` and `src/help_book.c`.
 - `src/render.c` tessellates each shape once with libtess2 and caches it. Each frame becomes one triangle list for the GPU. Masks use the stencil buffer.
 - `src/audio.c` mixes the sound effects and streams the music with libmpg123.
+- `src/language.c` switches the texts' language. The Ukrainian ones are in `data/text/`, and `tools/draw_letters.py` draws the letters the game's font lacks from the strokes in `data/font/uk.txt`.
 - `src/main.c` is the Vita app.
 - `third_party/libtess2` is vendored from memononen/libtess2 (SGI Free Software License B), see its `VERSION`.
 

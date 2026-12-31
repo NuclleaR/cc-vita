@@ -164,18 +164,19 @@ static void *block_alloc(size_t bytes, void *ctx) {
 }
 
 static void glyphs_in_gpu_memory(void) {
-    static HostFont font;
+    enum { GLYPHS = 300 };   // more than Latin-1: the Ukrainian letters are after it
+    static HostGlyph all[GLYPHS];
+    static HostFont font = {.glyphs = all, .nglyphs = GLYPHS};
     static float xy[2][12], uv[2][12];
-    static const int LETTER[2] = {'A', 'F'};
+    static const int LETTER[2] = {'A', GLYPHS - 1};
+    for (int c = 0; c < GLYPHS; c++) all[c].code = c;   // no picture, only a width, as a space
     for (int k = 0; k < 2; k++) {
         Mesh *m = &font.glyphs[LETTER[k]].box.mesh;
         for (int i = 0; i < 12; i++) { xy[k][i] = 100 * k + i; uv[k][i] = (10 * k + i) / 64.0f; }
-        font.glyphs[LETTER[k]].present = 1;
         m->nverts = 6;
         m->xy = xy[k];
         m->uv = uv[k];
     }
-    font.glyphs[' '].present = 1;   // no picture, only a width
     int full = 1;
     check("no memory for the glyphs: said so, and they stay as they were",
           !hostfont_upload(&font, block_alloc, &full) && !font.glyphs['A'].box.mesh.gpu);
@@ -189,7 +190,7 @@ static void glyphs_in_gpu_memory(void) {
             same &= v && v[i].x == xy[k][i * 2] && v[i].y == xy[k][i * 2 + 1] && v[i].u == uv[k][i * 2] &&
                     v[i].v == uv[k][i * 2 + 1];
     }
-    check("each glyph has its own corners there", same);
+    check("each glyph has its own corners there, the last one too", same);
     check("a space has none", !font.glyphs[' '].box.mesh.gpu);
 }
 

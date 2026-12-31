@@ -9,6 +9,7 @@
 
 #include "cc_host.h"
 #include "strtab.h"
+#include "language.h"
 #include "custom_char.h"
 #include "paint_jr.h"
 #include "as_render.h"
@@ -548,6 +549,23 @@ AsMc *cc_menu_attach(AsVm *vm, float x, float y) {
     for (int i = 0; i < CC_MENU_ITEMS; i++) {   // for cc_menu_highlight
         AsMc *b = panel_child(panel, lay->button[i]);
         if (b) item_x[i] = b->m.tx / 20;
+    }
+    // the labels' words are in the panel's own first script, in English; they're made MENU_WORDS
+    // times larger, each about its middle
+    const float MENU_WORDS = 1.25f;
+    as_drain(vm);
+    const struct { AsMc *field; const char *key; } labels[] = {
+        {tlocal, "vita.menu.local"}, {twifi, "vita.menu.multiplayer"}, {topt, "vita.menu.options"}};
+    for (int i = 0; i < 3; i++) {
+        AsMc *f = labels[i].field;
+        if (!f || !f->text) continue;
+        cc_language_field(vm, f, labels[i].key);
+        const Mat m = f->m;
+        const int32_t *r = f->text->bounds;
+        set_num(vm, f, "_xscale", 100 * m.a * MENU_WORDS);
+        set_num(vm, f, "_yscale", 100 * m.d * MENU_WORDS);
+        set_num(vm, f, "_x", (m.tx - (MENU_WORDS - 1) * m.a * (r[0] + r[1]) / 2) / 20);
+        set_num(vm, f, "_y", (m.ty - (MENU_WORDS - 1) * m.d * (r[2] + r[3]) / 2) / 20);
     }
     return panel;
 }

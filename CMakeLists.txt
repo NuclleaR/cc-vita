@@ -21,7 +21,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -Wall -std=gnu11")
 
 include_directories(third_party/libtess2/Include)
 
-set(APP_SOURCES src/main.c src/as_core.c src/as_mc.c src/as_lib.c src/as_render.c src/cc_host.c src/cc_native.c src/hostfont.c src/audio.c src/strtab.c src/cc_buttons.c src/pause_menu.c src/help_book.c src/custom_char.c src/workshop_pak.c src/custom_animal.c src/paint_jr.c src/weapon_look.c src/fps.c)
+set(APP_SOURCES src/main.c src/as_core.c src/as_mc.c src/as_lib.c src/as_render.c src/cc_host.c src/cc_native.c src/hostfont.c src/audio.c src/strtab.c src/language.c src/cc_buttons.c src/pause_menu.c src/help_book.c src/custom_char.c src/workshop_pak.c src/custom_animal.c src/paint_jr.c src/weapon_look.c src/fps.c)
 
 add_executable(${PROJECT_NAME}
   ${APP_SOURCES}
@@ -99,6 +99,17 @@ set(LIVEAREA_FILES
   FILE ${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml)
 endif()
 
+# The Ukrainian texts (data/text) and the letters the game's font lacks, drawn from data/font/uk.txt:
+# both go in the VPK, no file of the game's is in them
+set(LETTERS ${CMAKE_CURRENT_BINARY_DIR}/letters.bin)
+add_custom_command(OUTPUT ${LETTERS}
+  COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/draw_letters.py ${CMAKE_CURRENT_SOURCE_DIR}/data/font/uk.txt ${LETTERS}
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/tools/draw_letters.py ${CMAKE_CURRENT_SOURCE_DIR}/data/font/uk.txt)
+set(TEXT_FILES
+  FILE ${LETTERS} letters.bin
+  FILE ${CMAKE_CURRENT_SOURCE_DIR}/data/text/uk.txt text/uk.txt
+  FILE ${CMAKE_CURRENT_SOURCE_DIR}/data/text/uk_vita.txt text/uk_vita.txt)
+
 # Wi-Fi hosting binds ports, which a "safe" homebrew may not (sceNetBind gives EACCES)
 if(CC_NET)
 vita_create_self(${PROJECT_NAME}.self ${PROJECT_NAME} UNSAFE)
@@ -108,6 +119,7 @@ endif()
 vita_create_vpk(${PROJECT_NAME}.vpk ${VITA_TITLEID} ${PROJECT_NAME}.self
   VERSION ${VITA_VERSION}
   NAME ${VITA_APP_NAME}
+  ${TEXT_FILES}
   ${TROPHY_FILES}
   ${LIVEAREA_FILES}
 )

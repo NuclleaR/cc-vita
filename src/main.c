@@ -46,6 +46,7 @@
 #include "pause_menu.h"
 #include "render.h"
 #include "strtab.h"
+#include "language.h"
 #ifdef CC_TROPHIES
 #include "trophies.h"
 #endif
@@ -1110,7 +1111,8 @@ typedef struct {
     int open;
     int select;                // opened at character select: no player state to set
     int title;                 // the title's Help & Options (the FRESH Look row is only there)
-    PauseMenu m;               // the menu (pause_menu.c)
+    AsVm *vm;                  // what is under the menu: another language changes its texts at once
+    PauseMenu m;              // the menu (pause_menu.c)
     DrawList ui;               // this frame's backdrop, words and button prompts
     DrawList art;              // the pause book (controls and achievements pages)
     int have_art;
@@ -1121,7 +1123,7 @@ typedef struct {
 
 // Settings' volumes, 0..HB_VOLUME_STEPS, and Auto Potion: kept in settings.txt as "music = N",
 // "sfx = N", "autopotion = 0/1" and "itemswitch = 0..3" (HB_SWITCH_*); the Controls page's buttons as "buttons = " and cc_bind's
-// six numbers
+// six numbers; the texts' language as "language = en" or "uk" (language.h)
 static int g_volume[2] = {HB_VOLUME_STEPS, HB_VOLUME_STEPS};
 static int g_auto_potion;
 static int g_fresh;   // "fresh = 0/1": the FRESH look (paint_jr.h)
@@ -1146,6 +1148,8 @@ static void settings_load(void) {
             if (sscanf(line, " hudsize = %d", &v) == 1 && v >= 0 && v < HB_HUD_N) g_hud_size = v;
             if (sscanf(line, " textsize = %d", &v) == 1 && v >= 0 && v < HB_TEXT_N) g_text_size = v;
             if (sscanf(line, " itemswitch = %d", &v) == 1 && v >= 0 && v < HB_SWITCH_N) g_item_switch = v;
+            char code[8];
+            if (sscanf(line, " language = %7s", code) == 1) cc_language_set(NULL, cc_language_of(code));
             int nb[CC_ACTIONS], used = 0;
             if (sscanf(line, " buttons = %d %d %d %d %d %d", &nb[0], &nb[1], &nb[2], &nb[3], &nb[4], &nb[5]) ==
                 CC_ACTIONS) {
@@ -1164,6 +1168,7 @@ static void settings_save(void) {
     if (!f) return;
     fprintf(f, "music = %d\nsfx = %d\nautopotion = %d\nitemswitch = %d\nfresh = %d\nhudsize = %d\ntextsize = %d\n",
             g_volume[0], g_volume[1], g_auto_potion, g_item_switch, g_fresh, g_hud_size, g_text_size);
+    fprintf(f, "language = %s\n", cc_language_code(cc_language()));
     fprintf(f, "buttons = %d %d %d %d %d %d\n", cc_bind[0], cc_bind[1], cc_bind[2], cc_bind[3], cc_bind[4],
             cc_bind[5]);
     fclose(f);
@@ -1289,6 +1294,7 @@ static void help_input(Pause *ps, unsigned pressed, float dt) {
         ps->hb.item_switch = g_item_switch;
         ps->hb.hud_size = g_hud_size;
         ps->hb.text_size = g_text_size;
+        ps->hb.language = cc_language();
         ps->hb.achieved = cc_achievements();
         ps->m.book_new = 0;
     }
@@ -1306,6 +1312,7 @@ static void help_input(Pause *ps, unsigned pressed, float dt) {
         g_text_size = ps->hb.text_size;
         settings_apply();
     }
+    if (ps->hb.language != cc_language()) cc_language_set(ps->vm, ps->hb.language);   // read straight away, too
     g_auto_potion = ps->hb.auto_potion;   // the game's VM picks it up (not mid Wi-Fi game)
     g_item_switch = ps->hb.item_switch;
     // the FRESH look (the title's Settings only): from the next game; the title's sticker shows
@@ -1335,6 +1342,7 @@ static int menu_input(Pause *ps, unsigned pressed, float dt) {
 
 // one frame of the open menu: 1 while it stays open, 0 closed, 2 back to the title
 static int pause_input(Pause *ps, AsVm *vm, unsigned pressed, float dt) {
+    ps->vm = vm;
     int r = menu_input(ps, pressed, dt);
     if (r == PM_OPEN) return 1;
     ps->open = 0;
@@ -1457,8 +1465,8 @@ static void outlined_text(int x, int y, float size, const char *s) {
 }
 
 // a line in the game's font with a black outline, drawn now, ending at x (align 0), starting
-// there (1) or centred on it (2); y: the line's middle; the system font when the game font isn't
-// there
+// there (1) or centred on it (2); y: the line's middle; smaller if it is wider than the screen;
+// the system font when the game font isn't there
 static void game_text_at(int x, int y, float size, int align, uint32_t rgb, const char *s) {
     if (as_render_host_line_height() <= 0) {
         int w = vita2d_pgf_text_width(g_font, size * 0.9f, s);
@@ -1470,6 +1478,8 @@ static void game_text_at(int x, int y, float size, int align, uint32_t rgb, cons
     dl.view[2] = SCREEN_W;
     dl.view[3] = SCREEN_H;
     CXform cx = {{(rgb >> 16 & 255) / 255.0f, (rgb >> 8 & 255) / 255.0f, (rgb & 255) / 255.0f, 1}, {0, 0, 0, 0}};
+    const float room = SCREEN_W - 32, w = as_render_host_text_width(s) * size;
+    if (w > room) size *= room / w;
     as_render_host_text_outlined(s, x, y, size, size, align, 2, (Mat){1, 0, 0, 1, 0, 0}, cx, &dl);
     draw_list(&dl);
 }
@@ -1484,11 +1494,11 @@ static void fps_draw(void) {
     game_text_at(SCREEN_W - 8, 13, 0.8f, 0, 0xffd23c, s);
 }
 
-#ifdef CC_NET
 static void game_text(int x, int y, float size, uint32_t rgb, const char *s) {   // centred on x
     game_text_at(x, y, size, 2, rgb, s);
 }
 
+#ifdef CC_NET
 // ---- Multiplayer: the Wi-Fi lobby, over the title ---------------------------------------
 // Host a game (this Vita is player 1) or join one heard on the same Wi-Fi, or one over the
 // internet by its game code or from the public games list (lobby.h); the host starts it once
@@ -1504,7 +1514,7 @@ static struct {
     int refresh;               // W_PUBLIC: frames until the list is asked for again
     char code[NET_CODE_LEN + 1];   // W_CODE: the code typed in (letters only), kept for next time
     int typing;                // W_CODE: the system keyboard is up
-    char note[96];
+    char note[192];
     int note_timer;
 } g_wifi;
 
@@ -1540,12 +1550,17 @@ static void wifi_listing(void) {
         lobby_unpublish();
 }
 
-static void wifi_note(const char *s) {
-    log_line("Wi-Fi: %s", s);
+// a line over the lobby for a while: what the network code says went wrong, or (with its key) words
+// of ours; the log has the English
+static void wifi_say(const char *key, const char *english) {
+    char buf[sizeof g_wifi.note];
+    log_line("Wi-Fi: %s", english);
     log_flush();
-    snprintf(g_wifi.note, sizeof g_wifi.note, "%s", s);
+    snprintf(g_wifi.note, sizeof g_wifi.note, "%s", key ? strtab_say(key, english) : cc_language_net(english, buf, sizeof buf));
     g_wifi.note_timer = 60 * 4;
 }
+
+static void wifi_note(const char *english) { wifi_say(NULL, english); }
 
 static int my_profile(uint8_t **out) {
     static uint8_t buf[3 * 65536];
@@ -1557,18 +1572,11 @@ static int my_profile(uint8_t **out) {
 // Join by Game Code takes the code in the Vita's own keyboard and text box (the IME dialog)
 static SceWChar16 g_ime_text[SCE_IME_DIALOG_MAX_TEXT_LENGTH + 1], g_ime_title[64], g_ime_start[16];
 
-static void wide(SceWChar16 *out, int cap, const char *s) {
-    int i = 0;
-    for (; s[i] && i < cap - 1; i++) out[i] = (unsigned char)s[i];
-    out[i] = 0;
-}
-
 static int wifi_keyboard_open(void) {
     char start[NET_CODE_LEN + 2];
     snprintf(start, sizeof start, "%.4s%s%s", g_wifi.code, g_wifi.code[4] ? "-" : "", g_wifi.code[4] ? g_wifi.code + 4 : "");
-    wide(g_ime_start, 16, start);
-    const char *title = strtab_get("vita.wifi.code_title");
-    wide(g_ime_title, 64, title ? title : "Game code (from the host's Multiplayer page)");
+    cc_language_wide(start, g_ime_start, 16);
+    cc_language_wide(strtab_say("vita.wifi.code_title", "Game code (from the host's Multiplayer page)"), g_ime_title, 64);
     memset(g_ime_text, 0, sizeof g_ime_text);
     SceImeDialogParam p;
     sceImeDialogParamInit(&p);
@@ -1653,7 +1661,7 @@ static int wifi_update(unsigned pressed) {
         int n = wifi_players();
         if (pressed & (SCE_CTRL_START | pad_accept())) {
             sound = 1;
-            if (n < 2) wifi_note("Waiting for someone to join first");
+            if (n < 2) wifi_say("vita.wifi.need_player", "Waiting for someone to join first");
             else { g_wifi.page = W_MODE; audio_sfx_play("sound_player_select.wav", 1, 0, 0, NULL); return 2; }
         }
         if (pressed & pad_back()) {
@@ -1708,7 +1716,7 @@ static int wifi_update(unsigned pressed) {
             uint32_t addr = net_code_addr(g_wifi.code);
             uint8_t *pr;
             int len = my_profile(&pr);
-            if (!addr) wifi_note("That isn't a game code: check it with the host");
+            if (!addr) wifi_say("vita.wifi.bad_code", "That isn't a game code: check it with the host");
             else if (net_join(addr, pr, len)) { g_wifi.page = W_JOINED; g_wifi.back = wifi_item_at(WI_CODE); }
             else wifi_note(net.error);
             break;
@@ -1726,11 +1734,11 @@ static int wifi_update(unsigned pressed) {
 }
 
 // the lobby as a page of the Help & Options book (PAUSE.swf's art, the game font)
+#define WIFI_LINE 128   // a line's bytes (a Ukrainian letter is two)
 static void wifi_words(const char *key, const char *fallback, char *out, int cap) {
-    const char *s = strtab_get(key);
-    snprintf(out, cap, "%s", s ? s : fallback);
+    snprintf(out, cap, "%s", strtab_say(key, fallback));
 }
-#define WORDS(key, fallback) (strtab_get(key) ? strtab_get(key) : (fallback))
+#define WORDS(key, fallback) strtab_say(key, fallback)
 
 static int wifi_depth(int page) { return page == W_CLOSED ? 0 : page == W_MENU ? 1 : page == W_JOINED ? 3 : 2; }
 
@@ -1756,7 +1764,8 @@ static void wifi_draw(unsigned frame) {
     }
     int page = turn > HB_TURN_SECONDS / 2 ? from : shown;
     if (turn > 0) turn -= dt > 0.1f ? 0.1f : dt;
-    static char lines[HB_PAGE_LINES][64], note[128], code[NET_CODE_LEN + 2];
+    static char lines[HB_PAGE_LINES][WIFI_LINE], note[256], code[NET_CODE_LEN + 2];
+    char said[192];
     Movie *pm = host_movie("PAUSE.swf");
     HbPage pg = {0};
     pg.chosen = pg.code_chosen = -1;
@@ -1776,11 +1785,11 @@ static void wifi_draw(unsigned frame) {
         int items[5], ni = wifi_items(items);
         for (int i = 0; i < ni; i++) {
             switch (items[i]) {
-            case WI_HOST: wifi_words("vita.wifi.host", "Host a Game", lines[i], 64); break;
-            case WI_HOST_PUBLIC: wifi_words("vita.wifi.host_public", "Host a Public Game", lines[i], 64); break;
-            case WI_SCAN: wifi_words("vita.wifi.join_wifi", "Join on this Wi-Fi", lines[i], 64); break;
-            case WI_CODE: wifi_words("vita.wifi.join_code", "Join by Game Code", lines[i], 64); break;
-            case WI_PUBLIC: wifi_words("vita.wifi.public_games", "Public Games", lines[i], 64); break;
+            case WI_HOST: wifi_words("vita.wifi.host", "Host a Game", lines[i], WIFI_LINE); break;
+            case WI_HOST_PUBLIC: wifi_words("vita.wifi.host_public", "Host a Public Game", lines[i], WIFI_LINE); break;
+            case WI_SCAN: wifi_words("vita.wifi.join_wifi", "Join on this Wi-Fi", lines[i], WIFI_LINE); break;
+            case WI_CODE: wifi_words("vita.wifi.join_code", "Join by Game Code", lines[i], WIFI_LINE); break;
+            case WI_PUBLIC: wifi_words("vita.wifi.public_games", "Public Games", lines[i], WIFI_LINE); break;
             }
         }
         pg.nlines = ni;
@@ -1801,8 +1810,10 @@ static void wifi_draw(unsigned frame) {
                         : net.state == NET_JOINING   ? WORDS("vita.wifi.joining", "Joining...")
                                                      : WORDS("vita.wifi.joined", "Joined");
         for (int p = 0; p < NET_PLAYERS; p++) {
-            if (net.names[p][0]) snprintf(lines[p], 64, "%d   %s%s", p + 1, net.names[p], p + 1 == net.port ? "  (you)" : "");
-            else snprintf(lines[p], 64, "%d   %s%s", p + 1, WORDS("vita.wifi.waiting", "waiting"), dots);
+            const int me = p + 1 == net.port;
+            if (net.names[p][0])
+                snprintf(lines[p], WIFI_LINE, "%d   %s%s%s", p + 1, net.names[p], me ? "  " : "", me ? WORDS("vita.wifi.you", "(you)") : "");
+            else snprintf(lines[p], WIFI_LINE, "%d   %s%s", p + 1, WORDS("vita.wifi.waiting", "waiting"), dots);
         }
         pg.nlines = NET_PLAYERS;
         if (page == W_HOST) {
@@ -1817,13 +1828,14 @@ static void wifi_draw(unsigned frame) {
                 pg.code_line = 4;
                 int listed = g_wifi.public ? lobby_listed() : LOBBY_OFF;
                 if (listed == LOBBY_OK) wifi_words("vita.wifi.listed", "In the Public Games list: anyone can join", note, sizeof note);
-                else if (listed == LOBBY_FAILED) snprintf(note, sizeof note, "%s", lobby_why());
+                else if (listed == LOBBY_FAILED) snprintf(note, sizeof note, "%s", cc_language_net(lobby_why(), said, sizeof said));
                 else if (listed == LOBBY_WORKING) snprintf(note, sizeof note, "%s%s", WORDS("vita.wifi.listing", "Adding your game to the Public Games list"), dots);
                 else wifi_words("vita.wifi.code_note", "Game code: friends over the internet join with it", note, sizeof note);
             } else if (open == 0) {
                 snprintf(note, sizeof note, "%s%s", WORDS("vita.wifi.opening", "Opening your router for internet play"), dots);
             } else {
-                snprintf(note, sizeof note, "%s: %s", WORDS("vita.wifi.wifi_only", "This Wi-Fi only"), why);
+                snprintf(note, sizeof note, "%s: %s", WORDS("vita.wifi.wifi_only", "This Wi-Fi only"),
+                         cc_language_net(why, said, sizeof said));
             }
             pg.accept = WORDS("vita.wifi.play", "Play");
             pg.back = WORDS("vita.wifi.close", "Close");
@@ -1838,10 +1850,10 @@ static void wifi_draw(unsigned frame) {
         NetHost hosts[8];
         int n = net_hosts(hosts, 8);
         if (!n) {
-            snprintf(lines[0], 64, "%s%s", WORDS("vita.wifi.looking", "Looking for games"), dots);
+            snprintf(lines[0], WIFI_LINE, "%s%s", WORDS("vita.wifi.looking", "Looking for games"), dots);
             pg.nlines = 1;
         }
-        for (int i = 0; i < n && i < 6; i++) snprintf(lines[i], 64, "%s   %d/4", hosts[i].name, hosts[i].players);
+        for (int i = 0; i < n && i < 6; i++) snprintf(lines[i], WIFI_LINE, "%s   %d/4", hosts[i].name, hosts[i].players);
         if (n) { pg.nlines = n < 6 ? n : 6; pg.chosen = g_wifi.item; pg.accept = WORDS("vita.wifi.join", "Join"); }
         break;
     }
@@ -1851,17 +1863,17 @@ static void wifi_draw(unsigned frame) {
         int n = lobby_games(games, 6), st = lobby_list_state();
         if (!n) {
             if (st == LOBBY_FAILED) {
-                wifi_words("vita.wifi.list_failed", "Can't get the list right now", lines[0], 64);
-                snprintf(note, sizeof note, "%s", lobby_why());
+                wifi_words("vita.wifi.list_failed", "Can't get the list right now", lines[0], WIFI_LINE);
+                snprintf(note, sizeof note, "%s", cc_language_net(lobby_why(), said, sizeof said));
             } else if (st == LOBBY_OK) {
-                wifi_words("vita.wifi.no_public", "No public games right now", lines[0], 64);
+                wifi_words("vita.wifi.no_public", "No public games right now", lines[0], WIFI_LINE);
                 wifi_words("vita.wifi.no_public_note", "Host a Public Game and others can find yours", note, sizeof note);
             } else {
-                snprintf(lines[0], 64, "%s%s", WORDS("vita.wifi.looking", "Looking for games"), dots);
+                snprintf(lines[0], WIFI_LINE, "%s%s", WORDS("vita.wifi.looking", "Looking for games"), dots);
             }
             pg.nlines = 1;
         }
-        for (int i = 0; i < n; i++) snprintf(lines[i], 64, "%s   %d/4", games[i].name, games[i].players);
+        for (int i = 0; i < n; i++) snprintf(lines[i], WIFI_LINE, "%s   %d/4", games[i].name, games[i].players);
         if (n) { pg.nlines = n; pg.chosen = g_wifi.item; pg.accept = WORDS("vita.wifi.join", "Join"); }
         break;
     }
@@ -1893,6 +1905,11 @@ static void wifi_draw(unsigned frame) {
     }
 }
 #endif
+
+static const char *press_start(void) {   // the game's "Press START"
+    const char *s = strtab_number(1);
+    return s ? s : "Press START";
+}
 
 static void hide_sprite(AsMc *mc, int cid) {   // every clip of sprite cid under mc
     for (int i = 0; i < mc->ndisp; i++)
@@ -2051,14 +2068,10 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
         cc_loading_hold = 1;
     }
     int hold_frames = 0;
-    const char *prompt = strtab_number(1);   // the game's "Press START"
-    if (!prompt) prompt = "Press START";
-    const char *unavailable = strtab_get("vita.online.unavailable");
-    if (!unavailable) unavailable = "Not available on PS Vita";
     AsMc *panel = NULL;
     AsMc *modes = NULL;   // Local Game's book of modes (Castle Crashers, Arena, All You Can Quaff)
     int item = 0, message = 0, mode = 0;
-    const char *message_text = unavailable;   // shown for a while when message is set
+    char message_text[256] = "";   // shown for a while when message is set
     cc_game_mode = CC_MODE_STORY;
     static Pause controls;   // Help & Options: the pause menu's Help & Options list and its books
     SceCtrlData pad, old = {0};
@@ -2130,7 +2143,8 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
             int is_level;
             if ((pressed & pad_accept()) && mode == M_VOLLEY && !find_file("VMENU.swf", vmenu, sizeof vmenu, &is_level)) {
                 // the court picker comes from the PS3 version's files, not the PC's
-                message_text = "Volleyball needs VMENU.swf (from the PS3 game) in " DATA_DIR "game";
+                snprintf(message_text, sizeof message_text, "%s " DATA_DIR "game",
+                         strtab_say("vita.mode.volley_file", "Volleyball needs VMENU.swf (from the PS3 game) in"));
                 message = 30 * 5;
                 pressed &= ~pad_accept();
             }
@@ -2194,6 +2208,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
                 if (chosen == CC_MENU_OPTIONS) {
                     controls.open = 1;
                     controls.title = 1;
+                    controls.vm = t;
                     pause_menu_open_help(&controls.m);
                 }
             }
@@ -2235,8 +2250,8 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
                 CXform black = {{0, 0, 0, 1}, {0, 0, 0, 0}};
                 for (int dx = -2; dx <= 2; dx += 2)
                     for (int dy = -2; dy <= 2; dy += 2)
-                        if (dx || dy) as_render_host_text(prompt, 172 + dx, 443 + dy, 1.5f, 1.5f, 2, id, black, vb);
-                as_render_host_text(prompt, 172, 443, 1.5f, 1.5f, 2, id, CX_IDENTITY, vb);
+                        if (dx || dy) as_render_host_text(press_start(), 172 + dx, 443 + dy, 1.5f, 1.5f, 2, id, black, vb);
+                as_render_host_text(press_start(), 172, 443, 1.5f, 1.5f, 2, id, CX_IDENTITY, vb);
             }
         }
         vita2d_set_clear_color(RGBA8(m->bg[0], m->bg[1], m->bg[2], 255));
@@ -2287,13 +2302,12 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
         }
         frame++;
         if (!panel && !cc_loading_busy(t) && (frame / 30) % 2 == 0 && as_render_host_line_height() <= 0) {   // no game font
-            int w = vita2d_pgf_text_width(g_font, 1.2f, prompt);
-            outlined_text(172 - w / 2, 455, 1.2f, prompt);
+            int w = vita2d_pgf_text_width(g_font, 1.2f, press_start());
+            outlined_text(172 - w / 2, 455, 1.2f, press_start());
         }
         if (message > 0) {
             message--;
-            int w = vita2d_pgf_text_width(g_font, 1.0f, message_text);
-            outlined_text((SCREEN_W - w) / 2, SCREEN_H - 24, 1.0f, message_text);
+            game_text(SCREEN_W / 2, SCREEN_H - 30, 1.2f, 0xffffff, message_text);
         }
         if (controls.open) pause_draw(&controls);
 #ifdef CC_NET
@@ -2390,6 +2404,7 @@ int main(void) {
     strtab_load(DATA_DIR "strings_en.txt");
     strtab_load(DATA_DIR "strings_vita_en.txt");
     strtab_load(DATA_DIR "strings_help_en.txt");   // Help & Options' words (tools/extract_help.py)
+    if (!cc_language_load("app0:text/")) log_line("the app has no translation in it");
     audio_init(DATA_DIR);
     settings_load();
     // the menus' move and select sounds, decoded now (silently) so the first press is heard
@@ -2399,8 +2414,9 @@ int main(void) {
     cc_music_stop = audio_music_stop;
     // the game's own text font (from the PC copy's data/fonts); text is left out without it
     char ferr[256];
-    HostFont *font = hostfont_load(DATA_DIR "fonts/synjUnicode_20.fnt", DATA_DIR "fonts/synjUnicode_20_0.dds", ferr,
-                                   sizeof ferr);
+    // and the Ukrainian letters it lacks (tools/draw_letters.py)
+    HostFont *font = hostfont_load(DATA_DIR "fonts/synjUnicode_20.fnt", DATA_DIR "fonts/synjUnicode_20_0.dds",
+                                   "app0:letters.bin", ferr, sizeof ferr);
     if (font) {
         Bitmap *a = &font->atlas;
         vita2d_texture *tex = vita2d_create_empty_texture_format(a->w, a->h, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR);
@@ -2409,6 +2425,8 @@ int main(void) {
             unsigned stride = vita2d_texture_get_stride(tex);
             for (int y = 0; y < a->h; y++) memcpy(dst + y * stride, a->rgba + (size_t)y * a->w * 4, (size_t)a->w * 4);
             a->tex = tex;
+            free(a->rgba);   // (2 MB; it is drawn from the texture)
+            a->rgba = NULL;
             // copied to vita2d's pool for each picture, the next picture wrote over letters not
             // drawn yet: the counter's came out in the game's texts
             static GpuBlock glyphs = {-1, NULL};
@@ -2745,14 +2763,14 @@ new_game:   // the title again after Exit to Main Menu
         if (pause.open) pause_draw(&pause);
 #ifdef CC_NET
         if (g_netgame && net_wait >= 20) {   // the others haven't sent this frame yet
-            const char *w = strtab_get("vita.wifi.wait_players");
-            game_text(SCREEN_W / 2, SCREEN_H / 2, 1.4f, 0xffffff, w ? w : "Waiting for the other players...");
+            game_text(SCREEN_W / 2, SCREEN_H / 2, 1.4f, 0xffffff,
+                      strtab_say("vita.wifi.wait_players", "Waiting for the other players..."));
         }
         if (g_netgame && net_desync_tick) {
             static int said;
             if (!said++) log_line("Wi-Fi game out of step from frame %u", net_desync_tick);
-            const char *w = strtab_get("vita.wifi.out_of_step");
-            game_text(SCREEN_W / 2, SCREEN_H - 20, 0.9f, 0xff5a50, w ? w : "Out of step with the other Vitas");
+            game_text(SCREEN_W / 2, SCREEN_H - 24, 1.2f, 0xff5a50,
+                      strtab_say("vita.wifi.out_of_step", "Out of step with the other Vitas"));
         }
 #endif
         int ach = cc_achievement_take_new();
@@ -2767,8 +2785,8 @@ new_game:   // the title again after Exit to Main Menu
         if (ach_timer > 0) {   // a banner at the top for four seconds
             if (ticked) ach_timer--;
             vita2d_draw_rectangle(SCREEN_W / 2 - 230, 14, 460, 64, RGBA8(0, 0, 0, 170));
-            outlined_text(SCREEN_W / 2 - 210, 40, 0.9f, "Achievement unlocked");
-            outlined_text(SCREEN_W / 2 - 210, 68, 1.0f, cc_achievement_name(ach_shown));
+            game_text(SCREEN_W / 2, 31, 1.1f, 0xffffff, strtab_say("vita.ach.new", "Achievement unlocked"));
+            game_text(SCREEN_W / 2, 60, 1.4f, 0xffff00, cc_achievement_name(ach_shown));
         }
         if (overlay) {
             unsigned ink = RGBA8(255, 255, 255, 255);
