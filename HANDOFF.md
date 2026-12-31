@@ -479,6 +479,11 @@ engine into OUT/<file>.cut (47 MB for all 137 files), which go to ux0:data/Castl
 - Outlines must come out the same on both: edges from the same point keep the order they were drawn
   (swf.c cmp_edge_key). qsort's own order for them differs between newlib and glibc; 4% of the fills missed.
 - log.txt has, for every file: `at N ms: read in N ms, cut in N ms (N ahead, N here)`. "here" should be 0.
+- Exit to Main Menu reads MENU.swf and MENU_VIGNETTES.swf again (they make room for the levels). The title
+  read them on the main thread, with the screen standing still for 12-15 s: now main.c title_files_wait
+  has them read on the loading thread, and the loading screen goes on in a small game of its own
+  (cc_loading_wait). log.txt: `exit: title's files read in N ms, N pictures meanwhile, the longest N ms`.
+- The queue of frame scripts (as_mc.c) goes with its game (as_free): the next one ran a freed clip's.
 - What is left is reading (parse_timeline, parse_records). Vita3K's times say nothing exact: they swing
   threefold with what else the PC is doing.
 

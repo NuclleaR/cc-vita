@@ -767,6 +767,8 @@ void as_tick(AsVm *vm) {
 
 void as_drain(AsVm *vm) { drain_queue(vm); }
 
+void as_queue_drop(void) { qhead = qn = 0; }
+
 // one frame of a single clip and what's in it, the rest of the tree standing still
 void as_tick_clip(AsVm *vm, AsMc *mc) {
     if (!A_onEnterFrame) A_onEnterFrame = as_atom(vm, "onEnterFrame");
