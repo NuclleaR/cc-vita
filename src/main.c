@@ -1992,6 +1992,7 @@ static void title_files_wait(DrawList *vb, RecolourCache *cache, void *cache_mem
             vita2d_start_drawing();
             vita2d_clear_screen();
             draw_list(vb);
+            fps_draw();
             vita2d_end_drawing();
             vita2d_swap_buffers();
             pictures++;
