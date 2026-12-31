@@ -18,10 +18,16 @@ enum { FILL_SOLID, FILL_LINEAR, FILL_RADIAL, FILL_BITMAP };
 typedef struct Bitmap {
     uint16_t id;
     int w, h;
-    uint8_t *rgba;             // NULL once the platform has its own copy
+    uint8_t *rgba;             // NULL once the platform has its own copy (an open one's stays till it's settled)
     void *tex;                 // the platform's texture
     uint8_t opaque;            // a tag 148 picture nothing is seen through (but for its smoothed edge)
+    // picture_size.c: may still be made smaller; how many times on end it was drawn finer than the
+    // screen, and how fine at the least (points of it on one of the screen's, across and down)
+    uint8_t open, small;
+    float fine[2];
 } Bitmap;
+
+#define SWF_BIG_PICTURE 128    // points a side, from which on it is open
 
 typedef struct {
     int type;

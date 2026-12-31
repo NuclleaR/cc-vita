@@ -13,6 +13,7 @@
 #include "../src/as_render.h"
 #include "../src/bench.h"
 #include "../src/cc_host.h"
+#include "../src/picture_size.h"
 
 static int g_failed;
 
@@ -69,10 +70,11 @@ static void the_report(void) {
     g_said[0] = 0;
     bench_report(&b);
     check("the report names the level", said("level 3: 100 ticks"));
-    check("each part has its middle and its worst", said("script") && said("median 50.00") && said("max 99.00"));
+    check("each part has its middle and its worst", said("script") && said("median 45.50") && said("max 100.00"));
     check("the GPU's time is there", said("gpu") && said("median 21.50"));
     check("pictures that waited for the GPU's time don't count", !said("5000"));
     check("late pictures are counted, the worst one is named", said("1 of 90 later than 50 ms") && said("tick 57: 80 ms"));
+    check("how many pictures a second", said("29.8 pictures a second"));   // 90 of them in 89 x 33 + 80 ms
     check("the most in a picture", said("10000 triangles") && said("100 draws"));
     bench_next(&b);
     check("after the last level it is done", b.state == BENCH_DONE && bench_buttons(&b) == 0);
@@ -239,8 +241,9 @@ static Outcome play(const char *cfg, int reading) {
             render_begin(&dl);
             dl.view[2] = 960;
             dl.view[3] = 544;
-            const float k = 960 / start->stage_w;
+            const float k = 960.0f / start->stage_w;   // as main.c
             as_render_mc(vm->root, (Mat){k / 20, 0, 0, k / 20, 0, 0}, CX_IDENTITY, &dl);
+            pictures_drawn(&dl);
             for (int i = 0; i < dl.n; i++)
                 for (size_t c = 0; c < sizeof(Mat); c++)
                     o.drawn = (o.drawn ^ ((const uint8_t *)&dl.items[i].m)[c]) * 1099511628211u;
@@ -262,15 +265,30 @@ static Outcome play(const char *cfg, int reading) {
     return o;
 }
 
+// the points of a sky, across and down
+static int sky_is(const char *file, int w, int h) {
+    const Movie *m = load(NULL, file);
+    for (int id = 0; m && id < 65536; id++) {
+        const Shape *s = m->chars[id].type == CHAR_SHAPE ? m->chars[id].ptr : NULL;
+        if (!s || !s->picture || s->picture->w < 256) continue;
+        printf("      %s: %d x %d\n", file, s->picture->w, s->picture->h);
+        return s->picture->w == w && s->picture->h == h;
+    }
+    return 0;
+}
+
 static void in_the_game(const char *dir) {
     snprintf(g_dir, sizeof g_dir, "%s", dir);
     g_said[0] = 0;
+    check("the sky of levels 11 and 7 is large", sky_is("sky1.swf", 1024, 1024));
     const Outcome a = play("ticks = 120\nlevels = 11 9\n", 0);
     printf("%s      %d ticks in all, %lld actions\n", g_said, a.ticks, a.actions);
     check("from the menus to level 11, and from there to level 9", a.reached == 2 && said("level 11: 120 ticks") &&
                                                                        said("level 9: 120 ticks"));
     check("with a knight in them", a.knight == 2);
     check("and to the end of their ticks", !a.fell_short);
+    check("in level 11 it is made an eighth of that (picture_size.h)", sky_is("sky1.swf", 512, 256));
+    check("level 9's is as fine as the screen: it stays", sky_is("sky2.swf", 1022, 512));
     const Outcome again = play("ticks = 120\nlevels = 11 9\n", 0);
     check("the same way every time", again.ticks == a.ticks && again.actions == a.actions && again.drawn == a.drawn);
     const Outcome slow = play("ticks = 120\nlevels = 11 9\n", 7), slower = play("ticks = 120\nlevels = 11 9\n", 23);

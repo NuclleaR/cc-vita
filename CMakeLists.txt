@@ -36,6 +36,7 @@ add_executable(${PROJECT_NAME}
   src/swf.c
   src/render.c
   src/cut_file.c
+  src/picture_size.c
   third_party/libtess2/Source/bucketalloc.c
   third_party/libtess2/Source/dict.c
   third_party/libtess2/Source/geom.c

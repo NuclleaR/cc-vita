@@ -470,6 +470,13 @@ static Font *parse_font(const uint8_t *d, size_t len, size_t pos, size_t end, in
 void (*swf_bitmap_loaded)(Bitmap *bm);
 void (*swf_bitmap_gone)(Bitmap *bm);
 
+// A picture that is read: the platform's to take.
+static Bitmap *loaded(Bitmap *bm) {
+    bm->open = bm->w >= SWF_BIG_PICTURE && bm->h >= SWF_BIG_PICTURE;
+    if (swf_bitmap_loaded) swf_bitmap_loaded(bm);
+    return bm;
+}
+
 // DefineBitsLossless (20) / DefineBitsLossless2 (36).
 static Bitmap *parse_lossless(const uint8_t *d, size_t body, size_t len, int code) {
     if (len < 7) return NULL;
@@ -515,8 +522,7 @@ static Bitmap *parse_lossless(const uint8_t *d, size_t body, size_t len, int cod
         }
     }
     if (rgba != raw) free(raw);
-    if (swf_bitmap_loaded) swf_bitmap_loaded(bm);
-    return bm;
+    return loaded(bm);
 }
 
 static uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
@@ -545,8 +551,7 @@ static Bitmap *parse_picture(const uint8_t *d, size_t len, uint16_t id) {
     bm->w = (int)w;
     bm->h = (int)h;
     bm->rgba = rgba;
-    if (swf_bitmap_loaded) swf_bitmap_loaded(bm);
-    return bm;
+    return loaded(bm);
 }
 
 // The picture of a tag 148 as a bitmap fill of its whole box.

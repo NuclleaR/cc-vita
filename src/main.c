@@ -45,6 +45,7 @@
 #include "paint_jr.h"
 #include "hostfont.h"
 #include "pause_menu.h"
+#include "picture_size.h"
 #include "render.h"
 #include "strtab.h"
 #include "language.h"
@@ -556,6 +557,7 @@ static void bitmap_to_texture(Bitmap *bm) {
     unsigned stride = vita2d_texture_get_stride(tex);
     for (int y = 0; y < bm->h; y++) memcpy(dst + y * stride, bm->rgba + (size_t)y * bm->w * 4, (size_t)bm->w * 4);
     bm->tex = tex;
+    if (bm->open) return;   // it may still be made smaller, from these (video memory is slow to read)
     free(bm->rgba);
     bm->rgba = NULL;
 }
@@ -564,6 +566,15 @@ static void bitmap_to_texture(Bitmap *bm) {
 static void bitmap_texture_free(Bitmap *bm) {
     if (bm->tex) vita2d_free_texture(bm->tex);
     bm->tex = NULL;
+}
+
+// picture_made_smaller: a texture of the size it is now
+static void bitmap_texture_again(Bitmap *bm) {
+    vita2d_wait_rendering_done();   // the picture on its way to the screen has the old one
+    bitmap_texture_free(bm);
+    bitmap_to_texture(bm);
+    log_line("  picture %d, %.1f x %.1f of its points on one of the screen's, is %dx%d from now on", bm->id, bm->fine[0],
+             bm->fine[1], bm->w, bm->h);
 }
 
 // A custom character's whole painting (custom_char.h), read from its cache file straight into
@@ -2475,6 +2486,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
         vita2d_end_drawing();
         vita2d_common_dialog_update();   // the system keyboard, when it's up (Join by Game Code)
         vita2d_swap_buffers();
+        pictures_drawn(vb);
         bench_picture("title");
     }
     vita2d_wait_rendering_done();
@@ -2492,6 +2504,7 @@ int main(void) {
     vita2d_init_advanced_with_msaa(16 * 1024 * 1024, g_msaa);
     swf_bitmap_loaded = bitmap_to_texture;
     swf_bitmap_gone = bitmap_texture_free;
+    picture_made_smaller = bitmap_texture_again;
     vita2d_set_vblank_wait(1);
     g_font = vita2d_load_default_pgf();
     make_split_program();
@@ -2980,6 +2993,7 @@ new_game:   // the title again after Exit to Main Menu
             gpu_ms = ms_between(swap_t0, sceKernelGetProcessTimeWide());
         }
         vita2d_swap_buffers();
+        if (ticked) pictures_drawn(&vb);
 
         frames++;
         now = sceKernelGetProcessTimeWide();

@@ -12,7 +12,8 @@
 #define SCREEN_W 960.0f
 #define SCREEN_H 544.0f
 #define GIVE_UP 9000          // ticks to reach a level: five minutes of the game's time
-#define GPU_EVERY 10          // pictures from one whose GPU time is measured to the next
+#define GPU_FROM 90           // of each 100 pictures, the ones whose GPU time is measured: together at the
+                              // end, so that the others come as they do in the game
 #define LATE_MS 50            // a picture missed at 30 a second, as in the game's log
 #define STANDS_STILL 300000   // microseconds
 #define LARGE (1 / 16.0f)     // of the screen
@@ -135,7 +136,7 @@ void bench_tick(Bench *b, AsVm *vm, const char *in) {
 }
 
 int bench_wants_gpu(const Bench *b) {
-    return (b->state == BENCH_PLAYING || b->state == BENCH_PLAYED) && b->tick > b->npictures && b->tick % GPU_EVERY == 0;
+    return (b->state == BENCH_PLAYING || b->state == BENCH_PLAYED) && b->tick > b->npictures && b->tick % 100 >= GPU_FROM;
 }
 
 void bench_measured(Bench *b, const BenchPicture *p) {
@@ -189,6 +190,7 @@ void bench_report(Bench *b) {
 
     int counted = 0, late = 0, triangles = 0, draws = 0, masks = 0;
     long long actions = 0;
+    double took = 0;
     int worst[5], nworst = 0;
     for (int i = 0; i < n; i++) {
         const BenchPicture *p = &b->pictures[i];
@@ -198,6 +200,7 @@ void bench_report(Bench *b) {
         if (p->masks > masks) masks = p->masks;
         if (p->gpu >= 0) continue;
         counted++;
+        took += p->all;
         if (p->all <= LATE_MS) continue;
         late++;
         int at = nworst < 5 ? nworst++ : 5;   // the five latest, the latest first
@@ -207,6 +210,7 @@ void bench_report(Bench *b) {
         }
         if (at < 5) worst[at] = i;
     }
+    if (took > 0) say(b, "  %.1f pictures a second (30 are all there are)", counted * 1000 / took);
     say(b, "  %d of %d later than %d ms", late, counted, LATE_MS);
     for (int i = 0; i < nworst; i++) {
         const BenchPicture *p = &b->pictures[worst[i]];
