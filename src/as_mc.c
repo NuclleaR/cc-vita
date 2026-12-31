@@ -34,19 +34,26 @@ typedef struct {
     AsMc *mc;
     int kind;                  // Q_FRAME (scripts of mc->frame) or Q_EVENT (clip event bits in arg)
     int arg;
+    int link;                  // queued by the scripts of an item with one less; 1 outside of them
 } QItem;
 
 enum { Q_FRAME, Q_EVENT };
 
+// A script changes a clip's frame, the scripts of that frame change it again... The longest such
+// chain in the game has 5 links (all levels with their waves, 2026-12-31). One that goes on is cut
+// here: its clips are only collected between ticks, so it would fill the memory instead.
+enum { MAX_LINKS = 100 };
+
 static QItem *q;
 static int qn, qcap, qhead;
+static int qlink;              // of the item whose scripts run now, 0 if none
 
 static void enqueue(AsMc *mc, int kind, int arg) {
     if (qn == qcap) {
         qcap = qcap ? qcap * 2 : 256;
         q = realloc(q, sizeof(QItem) * qcap);
     }
-    q[qn++] = (QItem){mc, kind, arg};
+    q[qn++] = (QItem){mc, kind, arg, qlink + 1};
 }
 
 // onClipEvent(load) of a clip just placed: right after its own first-frame item (queued
@@ -95,14 +102,23 @@ static void run_frame_scripts(AsVm *vm, AsMc *mc, int frame) {
     }
 }
 
+AsStr *as_mc_target_path(AsVm *vm, AsMc *mc);
+
 static void drain_queue(AsVm *vm) {
+    const int link = qlink;    // (a native may ask for this in the middle of a script)
     while (qhead < qn) {
         QItem it = q[qhead++];
         if (it.mc->removed) continue;
+        if (it.link > MAX_LINKS) {
+            as_warn(vm, "scripts without an end in one tick, cut off at %s", as_mc_target_path(vm, it.mc)->s);
+            continue;
+        }
+        qlink = it.link;
         if (it.kind == Q_FRAME) run_frame_scripts(vm, it.mc, it.arg);
         else run_clip_events(vm, it.mc, it.arg);
     }
     qhead = qn = 0;
+    qlink = link;
 }
 
 // ---- display list -----------------------------------------------------------------
