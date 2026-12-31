@@ -2,6 +2,7 @@
 // They are found by running the scripts and logging what's missing; each one is
 // worked out from how the scripts use it.
 #include "cc_host.h"
+#include "as_render.h"
 #include "cc_buttons.h"
 #include "custom_char.h"
 #include "paint_jr.h"
@@ -1044,6 +1045,37 @@ void cc_loading_reveal(AsVm *vm) {
     exit_wait = 0;
 }
 
+AsVm *cc_loading_wait(AsLoader loader) {
+    Movie *m = loader ? loader(NULL, "LOADING.swf") : NULL;
+    if (!m) return NULL;
+    AsVm *vm = as_new(loader);
+    cc_host_init(vm);
+    as_render_init(vm);
+    vm->root = as_mc_new(vm, m, &m->root, NULL, 0);   // any file does: the root never runs, and stays empty
+    cc_loading_reveal(vm);
+    if (!cc_loading_busy(vm)) { as_free(vm); return NULL; }
+    return vm;
+}
+
+// the screen stays covering: back to the covered frame should it run on
+static void loading_stay(AsVm *vm) {
+    AsMc *ls = loading_screen(vm), *scr = ls ? as_mc_child(ls, as_atom(vm, "loadingScreen")) : NULL;
+    int f = scr ? as_mc_frame_of(scr, as_strv(as_str(vm, "loading"))) : -1;
+    if (f >= 0 && scr->frame != f) as_mc_goto(vm, scr, f, 0);
+}
+
+void cc_loading_wait_tick(AsVm *vm) {
+    as_tick_clip(vm, loading_screen(vm));
+    loading_stay(vm);
+    as_drain(vm);   // now: the collector doesn't know of clips waiting in the queue
+}
+
+void cc_loading_wait_end(AsVm *vm) {
+    nheld = 0;
+    hold_clip(vm, loading_screen(vm));
+    as_free(vm);
+}
+
 static int is_level_slot(AsVm *vm, AsMc *target) {
     return target->parent == vm->root && target->name && !strcmp(target->name->s, "loader");
 }
@@ -1067,10 +1099,8 @@ int cc_loading_hold;
 
 static void loading_exit_check(AsVm *vm) {
     if (exit_wait < 0) return;
-    if (cc_loading_hold) {   // stays covering: back to the covered frame should it run on
-        AsMc *ls = loading_screen(vm), *scr = ls ? as_mc_child(ls, as_atom(vm, "loadingScreen")) : NULL;
-        int f = scr ? as_mc_frame_of(scr, as_strv(as_str(vm, "loading"))) : -1;
-        if (f >= 0 && scr->frame != f) as_mc_goto(vm, scr, f, 0);
+    if (cc_loading_hold) {
+        loading_stay(vm);
         exit_wait = 0;
         return;
     }
