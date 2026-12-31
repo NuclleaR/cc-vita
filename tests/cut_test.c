@@ -199,15 +199,6 @@ void qsort(void *v, size_t n, size_t size, int (*cmp)(const void *, const void *
     free(spare);
 }
 
-typedef struct { Bytes *to; unsigned byte; int n; } BitsOut;
-
-static void bits(BitsOut *b, unsigned v, int n) {
-    while (n--) {
-        b->byte = b->byte << 1 | (v >> n & 1);
-        if (++b->n == 8) { put8(b->to, b->byte); b->byte = b->n = 0; }
-    }
-}
-
 // DefineShape: three triangles that all start at the same point, in one red fill.
 static void put_fan(Bytes *out, int id) {
     Bytes t = {0};

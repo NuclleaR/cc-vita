@@ -156,6 +156,16 @@ make
 
 This builds `cc_vita.vpk`. Python 3 is needed, too: it draws the Ukrainian letters.
 
+### Benchmark
+
+`cmake -DCC_BENCH=ON ..` builds CC Bench instead, an app of its own beside the game. It uses the same files in `ux0:data/CastleCrashers/`, gets through the menus by itself, plays levels the same way every time, and writes what they took to `bench.txt` there (the report before stays as `bench_prev.txt`). It never touches the save, the achievements or the settings. A `bench.cfg` beside the report can change what it plays:
+
+```
+ticks = 900
+levels = 11 9 7
+msaa = 4
+```
+
 ### LiveArea art
 
 The bubble and LiveArea art are made from the game's art, so they stay out of the repository. `tools/livearea/make_livearea.sh GAME_DIR FONTS_DIR OUT` renders them from your game files, then `cmake -DLIVEAREA_DIR=OUT ..` puts them in the VPK. The script needs Python with Pillow and NumPy. The game starts from the system's own gate, the framed picture with the blue Start button. A build without the art gets the default LiveArea.

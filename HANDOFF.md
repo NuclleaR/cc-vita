@@ -538,3 +538,53 @@ GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own fi
   words and that they stay on the page, in both languages; test_translation.py; test_draw_letters.py).
 - hosttest: CC_LANGUAGE=uk (run from the repository), CC_LETTERS=letters.bin (tests/run.sh makes
   build/host/letters.bin), CC_STRINGS takes several files with commas between.
+
+## Pictures nothing draws, and the log's drawing numbers (2026-12-31)
+- The first log of the 2026 build from a real Vita said "a picture of 2048x2048 found no room: not
+  drawn" on level 9. Nobody missed it: the 2026 files draw their pictures from tag 148 and still
+  have the old DefineBits ones, which no shape is filled with (82 MB in all files; sky2 32, sky5
+  22, sky1 and sky3 8, sky6 6). swf.c read_bitmaps reads only those a shape is filled with.
+- Each DrawList has its own numbers (DrawList.stats). They were one global that every render_begin
+  cleared, so since the FPS counter the log's slow frames said "90 tris 45 draws", the counter's.
+- That log, 36 minutes: level 11 is below 30 fps (2017 of the 2487 slow frames), its time goes to
+  the swap, so to the GPU. Why can't be read from it: its numbers are the counter's.
+
+## Big pictures drawn small: the skies (2026-12-31)
+- CC Bench on a real Vita, GPU ms of the last picture, all of it / without pictures: level 11
+  38.7 / 16.3, level 7 38.1 / 17.0, level 9 14.4 / no more. The scripts take 4-10 ms. Levels 7 and 11
+  have sky1.swf, 1024x1024 points shown at 1.36 x 2.72 of them to a pixel; level 9's sky2 is 0.82.
+- src/picture_size.c, after the 3DS port's picture_drawn (store.cpp): a picture of 128 points a side
+  or more that was drawn too fine 90 times on end is made smaller, once, each side by itself, as long
+  as 0.65 of its points to a pixel are left. sky1 becomes 512x256, as there: 0.5 MB for 4.
+- How fine it is drawn is only known then (the files have the sky at its own size, 0.44 x 0.88), so
+  the points of such a picture stay in the heap till it is settled: reading video memory is slow.
+- It is so on 26 of the 60 levels, only skies. One picture of each, smoothed as the GPU does, before
+  and after: at most 7 of 255 off, but for 1114 points of level 25 (up to 23) and 77 of level 34.
+- With it, on the same Vita: level 11 13.5 ms, level 7 18.7, level 9 14.4 as before. All three have
+  time to spare now. (Should pictures be slow again: these textures are in rows, linear; the 3DS has
+  them in tiles, on the Vita that is sceGxmTextureInitSwizzled.)
+- 960 / stage_w is 1 in whole numbers: a test drew the game at 848 across and had other sizes.
+
+## CC Bench (2026-12-31)
+- `cmake -DCC_BENCH=ON` makes an app of its own (CCRV00002) that plays levels by itself, after the
+  3DS port's bench. src/bench.c: what to play (bench.cfg), what player 1 holds, the report; main.c
+  asks `if (BENCH)`, a constant, so the game's own build has none of it.
+- The way to a level is the player's: intro, title, Local Game, character select, then
+  f_ChangeLevel from the first level. bench.txt has how long each place took and every time the
+  screen stood still for 300 ms or more: the freezes at the start and at character select.
+- The same each time: no save, random() from a fixed seed (set again until the level is on, as files
+  take any number of ticks to read), getTimer() from the ticks, one picture for every tick.
+- gpu is from the end of the scene to sceGxmFinish, in the last ten pictures of each hundred; the CPU
+  waits then, so those count for nothing else (one of every ten, as it was, made the others look
+  faster than the game is). After a level its last picture is drawn again without the
+  pictures, the small shapes, the large ones (a sixteenth of the screen or more), with nothing
+  filled. In Vita3K the GPU's times mean nothing; the counts and the way through are right.
+- Its first run on a real Vita stopped the whole console after the intro, and found a bug of the
+  game's: skipped before MENU.swf was read, the intro's last picture was drawn once more by the
+  title, from meshes already freed (render_begin at the end of intro_screen now). In Vita3K such a
+  picture takes 24 s; with a card as fast as the PC's it never happens, so a delay in bg_thread is
+  needed to see it. bench presses on only once a screen's files are read.
+- Its first three reports have 50 ms pictures with nothing slow in them, 28 a second instead of 30:
+  the bench's own doing, it threw away what was over of each tick (bench_due).
+- Its log is bench_log.txt; the save, achievements, settings and log.txt are not written.
+- Tests: bench_test.c (with GAME_DIR it plays levels 11, 9 and 7 on the PC, twice the same).
