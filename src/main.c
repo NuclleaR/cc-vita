@@ -34,6 +34,7 @@
 #include "as.h"
 #include "as_render.h"
 #include "audio.h"
+#include "bench.h"
 #include "cc_buttons.h"
 #include "cc_host.h"
 #include "custom_animal.h"
@@ -63,9 +64,23 @@ int _newlib_heap_size_user = 160 * 1024 * 1024;
 #define ACH_PATH DATA_DIR "achievements.dat"
 #define SETTINGS_PATH DATA_DIR "settings.txt"   // Help & Options' Settings: volumes, Auto Potion
 #define MAX_BATCH 65535   // u16 indices; a multiple of 3
-#define SCREEN_MSAA SCE_GXM_MULTISAMPLE_4X
 #define SCREEN_W 960.0f
 #define SCREEN_H 544.0f
+
+// CC Bench (cmake -DCC_BENCH=ON): an app of its own beside the game, that plays levels by itself and
+// writes what they took to bench.txt (bench.h). It reads the game's files and settings, never the
+// save, and writes only its own files.
+#ifdef CC_BENCH
+enum { BENCH = 1 };
+#define LOG_NAME "bench_log"
+#else
+enum { BENCH = 0 };
+#define LOG_NAME "log"
+#endif
+static Bench g_bench;
+static BenchWay g_bench_way;   // what draw_list leaves out
+
+static SceGxmMultisampleMode g_msaa = SCE_GXM_MULTISAMPLE_4X;
 
 static void set_stencil(SceGxmStencilFunc func, int ref, SceGxmStencilOp op) {
     // Triangle winding varies with flips, so set both faces.
@@ -250,7 +265,7 @@ static void make_sub_program(void) {
     if (!g_white) return;
     memset(vita2d_texture_get_datap(g_white), 0xff, vita2d_texture_get_stride(g_white) * 8);
     if (sceGxmShaderPatcherRegisterProgram(sp, &texture_tint_f_gxp_start, &id) < 0 ||
-        sceGxmShaderPatcherCreateFragmentProgram(sp, id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCREEN_MSAA, &blend,
+        sceGxmShaderPatcherCreateFragmentProgram(sp, id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, g_msaa, &blend,
                                                  &texture_v_gxp_start, &g_sub_fp) < 0)
         g_sub_fp = NULL;
 }
@@ -292,8 +307,9 @@ static void draw_list_range(const DrawList *dl, int from, int to) {
         set_stencil(SCE_GXM_STENCIL_FUNC_EQUAL, cmd->ref, ops[cmd->op]);
         for (int k = k0; k < k1; k++) {
             const DrawItem *it = &dl->items[k];
+            if (BENCH && bench_leaves_out(g_bench_way, it, cmd->op != STENCIL_KEEP)) continue;
             float wvp[16];
-            item_wvp(&it->m, wvp);
+            item_wvp(BENCH && g_bench_way == BENCH_NO_FILL ? &(Mat){0} : &it->m, wvp);
             if (it->bf) {   // bitmap fill: textured, tinted by the colour transform
                 vita2d_texture *tex = it->bf->bitmap ? it->bf->bitmap->tex : NULL;
                 if (!tex) continue;
@@ -432,7 +448,8 @@ static char g_last_error[256];
 // before is kept as log_prev.txt. Lines collect in memory and a thread of their own writes them
 // to the card (log_flush hands them over): a write from the game's thread cost frames, and
 // while the card is busy (a level's sounds loading) one took 370 ms every flush.
-#define LOG_PATH DATA_DIR "log.txt"
+#define LOG_PATH DATA_DIR LOG_NAME ".txt"
+#define LOG_PREV_PATH DATA_DIR LOG_NAME "_prev.txt"
 #define LOG_MAX (4 << 20)
 static SceUID g_log = -1, g_log_sema = -1;
 static int g_log_bytes, g_log_used;
@@ -452,8 +469,8 @@ static int log_thread(SceSize args, void *argp) {
 }
 
 static void log_open(void) {
-    sceIoRemove(DATA_DIR "log_prev.txt");
-    sceIoRename(LOG_PATH, DATA_DIR "log_prev.txt");
+    sceIoRemove(LOG_PREV_PATH);
+    sceIoRename(LOG_PATH, LOG_PREV_PATH);
     g_log = sceIoOpen(LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     g_log_sema = sceKernelCreateSema("cc_log", 0, 0, 1, NULL);
     SceUID t = sceKernelCreateThread("cc_log", log_thread, 0x10000100 + 20, 0x4000, 0, 0, NULL);
@@ -1030,6 +1047,16 @@ static uint32_t accept_starts(uint32_t k) {
 // too), port 1 the first pad, ports 2-4 players 2-4. Player 1 is ports 0 and 1 together, in
 // case a plugin doesn't mirror its first pad on port 0. The Ext2 reads tell L1/R1 from L2/R2.
 
+// player 1's pad on the screens before the game; CC Bench presses through them
+static void pad_peek(SceCtrlData *pad) {
+    sceCtrlPeekBufferPositive(0, pad, 1);
+    if (!BENCH) return;
+    static int pictures;
+    const uint32_t held = bench_press_through(pictures++);
+    pad->lx = pad->ly = pad->rx = pad->ry = 128;
+    pad->buttons = (held >> CCB_START & 1 ? SCE_CTRL_START : 0) | (held >> CCB_ACCEPT & 1 ? pad_accept() : 0);
+}
+
 #define LOCAL_PADS 4
 static SceCtrlData g_pads[LOCAL_PADS];   // this frame's, player 1 to 4
 static int g_pad_on[LOCAL_PADS];         // paired (player 1 always)
@@ -1065,6 +1092,12 @@ static void pads_read(SceCtrlData *p1, int extra) {
     if ((info.port[1] == SCE_CTRL_TYPE_DS3 || info.port[1] == SCE_CTRL_TYPE_DS4) && pad_read_ext(1, &q)) {
         p1->buttons |= q.buttons;
         if (q.rx == 0 || q.rx == 255) p1->rx = q.rx;
+    }
+    if (BENCH) {   // nobody plays (bench_buttons does); SELECT+START still quits
+        const unsigned quit = SCE_CTRL_SELECT | SCE_CTRL_START;
+        extra = 0;
+        p1->buttons = (p1->buttons & quit) == quit ? quit : 0;
+        p1->lx = p1->ly = p1->rx = p1->ry = 128;
     }
     g_pads[0] = *p1;
     g_pad_on[0] = 1;
@@ -1164,6 +1197,7 @@ static void settings_load(void) {
 }
 
 static void settings_save(void) {
+    if (BENCH) return;
     FILE *f = fopen(SETTINGS_PATH, "w");
     if (!f) return;
     fprintf(f, "music = %d\nsfx = %d\nautopotion = %d\nitemswitch = %d\nfresh = %d\nhudsize = %d\ntextsize = %d\n",
@@ -1375,6 +1409,117 @@ static void vita_warn(AsVm *vm, const char *msg) {
     }
 }
 
+// ---- CC Bench's report -----------------------------------------------------------------
+// bench.txt; the one before stays as bench_prev.txt. Collected in memory, on the card between the
+// levels: a write in the middle of one would be in its times.
+#define BENCH_PATH DATA_DIR "bench.txt"
+#define BENCH_PREV_PATH DATA_DIR "bench_prev.txt"
+static char g_bench_text[16384];
+static size_t g_bench_used;
+
+static void bench_line(const char *line) {
+    log_line("%s", line);
+    const size_t room = sizeof g_bench_text - g_bench_used;
+    const int n = snprintf(g_bench_text + g_bench_used, room, "%s\n", line);
+    if (n > 0 && (size_t)n < room) g_bench_used += n;
+}
+
+static void bench_say(const char *fmt, ...) {
+    char line[256];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    bench_line(line);
+}
+
+static void bench_write(void) {
+    SceUID f = sceIoOpen(BENCH_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+    if (f < 0) return;
+    sceIoWrite(f, g_bench_text, g_bench_used);
+    sceIoClose(f);
+    g_bench_used = 0;
+}
+
+static void bench_begin(void) {
+    char cfg[1024] = "";
+    FILE *f = fopen(DATA_DIR "bench.cfg", "r");
+    if (f) {
+        cfg[fread(cfg, 1, sizeof cfg - 1, f)] = 0;
+        fclose(f);
+    }
+    BenchPlan plan;
+    bench_plan(&plan, cfg);
+    g_msaa = plan.msaa == 0 ? SCE_GXM_MULTISAMPLE_NONE : plan.msaa == 2 ? SCE_GXM_MULTISAMPLE_2X : SCE_GXM_MULTISAMPLE_4X;
+    bench_start(&g_bench, &plan, bench_line);
+    bench_stage(&g_bench, "start", 0);
+    sceIoRemove(BENCH_PREV_PATH);
+    sceIoRename(BENCH_PATH, BENCH_PREV_PATH);
+}
+
+// a picture is on the screen, and where the game is
+static void bench_picture(const char *place) {
+    if (!BENCH) return;
+    const SceUInt64 now = sceKernelGetProcessTimeWide();
+    bench_shown(&g_bench, now);
+    bench_stage(&g_bench, place, now);
+    sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DEFAULT);   // no buttons are pressed: it would go to sleep
+}
+
+// the file of the level or map that is on, NULL in the menus and while loading
+static const char *bench_where(AsVm *vm) {
+    int found;
+    const AsVal loader = as_resolve_path(vm, vm->root, "loader", &found);
+    if (!found || loader.t != V_OBJ || loader.o->type != OBJ_MC || cc_loading_busy(vm)) return NULL;
+    if (!in_level(vm) && !in_map(vm)) return NULL;
+    for (int i = 0; i < g_nmovies; i++)
+        if (g_movies[i].m == ((AsMc *)loader.o)->movie) return g_movies[i].name;
+    return NULL;
+}
+
+static float ms_between(SceUInt64 from, SceUInt64 to) { return (to - from) / 1000.0f; }
+
+// The last picture again and again, each time without a part of it: what that part takes the GPU.
+static void bench_weigh(const DrawList *vb, unsigned clear, unsigned clock) {
+    enum { TIMES = 11 };
+    bench_say("  the last picture again (%d things), ms: the CPU, then the GPU", vb->n);
+    for (int way = 0; way < BENCH_WAYS; way++) {
+        float cpu[TIMES], gpu[TIMES];
+        g_bench_way = way;
+        for (int i = 0; i < TIMES; i++) {
+            vita2d_wait_rendering_done();
+            const SceUInt64 t0 = sceKernelGetProcessTimeWide();
+            vita2d_set_clear_color(clear);
+            draw_frame(vb, clock);
+            const SceUInt64 t1 = sceKernelGetProcessTimeWide();
+            vita2d_end_drawing();
+            vita2d_wait_rendering_done();
+            const SceUInt64 t2 = sceKernelGetProcessTimeWide();
+            vita2d_swap_buffers();
+            int at = i;   // in order, for the middle one
+            for (; at > 0 && gpu[at - 1] > ms_between(t1, t2); at--) gpu[at] = gpu[at - 1];
+            gpu[at] = ms_between(t1, t2);
+            for (at = i; at > 0 && cpu[at - 1] > ms_between(t0, t1); at--) cpu[at] = cpu[at - 1];
+            cpu[at] = ms_between(t0, t1);
+        }
+        bench_say("    %-25s %6.2f %6.2f", bench_way_names[way], cpu[TIMES / 2], gpu[TIMES / 2]);
+    }
+    g_bench_way = BENCH_ALL;
+}
+
+// A level is over: its report on the card, and on to the next.
+static void bench_level_over(const DrawList *vb, unsigned clear, unsigned clock) {
+    size_t in_main = 0;
+    for (int i = 0; i < g_nmovies; i++) in_main += meshes_bytes(&g_movies[i].gpu, 0);
+    bench_report(&g_bench);
+    if (g_bench.npictures == g_bench.plan.ticks) bench_weigh(vb, clear, clock);
+    bench_say("  %d files, heap %u of %d MB, video memory %d MB free, %u KB of meshes in main memory", g_nmovies,
+              (unsigned)(mallinfo().uordblks >> 20), _newlib_heap_size_user >> 20, cdram_free_mb(), (unsigned)(in_main >> 10));
+    bench_write();
+    bench_next(&g_bench);
+    g_bench.last_shown = sceKernelGetProcessTimeWide();   // (not a screen that stood still in the game)
+}
+
 // ---- the developer intro ---------------------------------------------------------------
 // LEGAL.swf, as the original plays it at start: Newgrounds, The Behemoth's bird, the featured
 // programmer and artist. It ends by calling ChangeMovie(); START or accept skips it.
@@ -1399,13 +1544,13 @@ static void intro_screen(DrawList *vb) {
     as_def_fn(t, t->global, "ChangeMovie", intro_change_movie);
     g_intro_done = 0;
     SceCtrlData pad, old = {0};
-    sceCtrlPeekBufferPositive(0, &old, 1);
+    pad_peek(&old);
     SceUInt64 prev = sceKernelGetProcessTimeWide(), acc = 0;
     const SceUInt64 tick_us = 1000000 / 30;
     int last = 0;
     while (!g_intro_done) {
         preload_step(PRELOAD_INTRO);   // the title's file while the intro plays
-        sceCtrlPeekBufferPositive(0, &pad, 1);
+        pad_peek(&pad);
         if (pad.buttons & ~old.buttons & (SCE_CTRL_START | pad_accept())) break;
         old = pad;
         SceUInt64 now = sceKernelGetProcessTimeWide();
@@ -1439,6 +1584,7 @@ static void intro_screen(DrawList *vb) {
         draw_list(vb);
         vita2d_end_drawing();
         vita2d_swap_buffers();
+        bench_picture("intro");
     }
     vita2d_wait_rendering_done();
     audio_sfx_stop(NULL);
@@ -2075,7 +2221,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
     cc_game_mode = CC_MODE_STORY;
     static Pause controls;   // Help & Options: the pause menu's Help & Options list and its books
     SceCtrlData pad, old = {0};
-    sceCtrlPeekBufferPositive(0, &old, 1);
+    pad_peek(&old);
     const SceUInt64 tick_us = 1000000 / 30;
     SceUInt64 prev = sceKernelGetProcessTimeWide(), acc = from_game ? tick_us : 0;   // (no black first frame)
     unsigned frame = 0;
@@ -2085,7 +2231,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
             vignettes = cc_title_vignettes(t, vita_loader(NULL, "MENU_VIGNETTES.swf"));
         // the loading screen lets go once they're in (or after 20 s: not read, the heap too full)
         if (cc_loading_hold && (vignettes || ++hold_frames > 60 * 20)) cc_loading_hold = 0;
-        sceCtrlPeekBufferPositive(0, &pad, 1);
+        pad_peek(&pad);
         unsigned pressed = pad.buttons & ~old.buttons;
         int ly = pad.ly - 128, lx = pad.lx - 128, oly = old.ly - 128, olx = old.lx - 128;
         if (ly < -80 && oly >= -80) pressed |= SCE_CTRL_UP;   // the stick moves once per push
@@ -2321,6 +2467,7 @@ static int title_screen(DrawList *vb, RecolourCache *cache, void *cache_mem, siz
         vita2d_end_drawing();
         vita2d_common_dialog_update();   // the system keyboard, when it's up (Join by Game Code)
         vita2d_swap_buffers();
+        bench_picture("title");
     }
     vita2d_wait_rendering_done();
     if (cc_music_stop) cc_music_stop();
@@ -2333,7 +2480,8 @@ int main(void) {
     scePowerSetBusClockFrequency(222);
     scePowerSetGpuClockFrequency(222);
     scePowerSetGpuXbarClockFrequency(166);
-    vita2d_init_advanced_with_msaa(16 * 1024 * 1024, SCREEN_MSAA);
+    if (BENCH) bench_begin();
+    vita2d_init_advanced_with_msaa(16 * 1024 * 1024, g_msaa);
     swf_bitmap_loaded = bitmap_to_texture;
     swf_bitmap_gone = bitmap_texture_free;
     vita2d_set_vblank_wait(1);
@@ -2348,13 +2496,17 @@ int main(void) {
     sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START);
     log_open();
     log_line("cc_vita started");
+    if (BENCH)
+        bench_say("CC Bench of " __DATE__ " " __TIME__ ": %d levels, %d ticks each, msaa %d; CPU %d, bus %d, GPU %d MHz",
+                  g_bench.plan.nlevels, g_bench.plan.ticks, g_bench.plan.msaa, scePowerGetArmClockFrequency(),
+                  scePowerGetBusClockFrequency(), scePowerGetGpuClockFrequency());
     read_enter_button();
     cc_custom_texture_from_file = custom_texture_from_file;
     cc_custom_free_texture = custom_free_texture;
     for (int i = 0, n = cc_custom_load_all(DATA_DIR "custom/"); i < n; i++)   // optional: painted characters
         log_line("custom character %d \"%s\" (fights like character %d)", CC_CUSTOM_P_TYPE + i, cc_custom_name(i),
                  cc_custom_base(CC_CUSTOM_P_TYPE + i));
-    cc_look_load(DATA_DIR "weapon_looks.txt");   // weapon looks from the armoury (weapon_look.h)
+    if (!BENCH) cc_look_load(DATA_DIR "weapon_looks.txt");   // weapon looks from the armoury (weapon_look.h)
     if (cc_animal_load(DATA_DIR "custom/animal/"))   // optional: a custom animal orb (custom_animal.h)
         log_line("custom animal orb \"%s\"", cc_animal_name());
     {   // optional: Paint Jr. from the PC's files (paint_jr.h)
@@ -2389,8 +2541,10 @@ int main(void) {
         return 0;
     }
 
-    cc_storage_load(SAVE_PATH);
-    cc_achievements_load(ACH_PATH);
+    if (!BENCH) {   // (a new knight each time; not loaded, neither is ever written)
+        cc_storage_load(SAVE_PATH);
+        cc_achievements_load(ACH_PATH);
+    }
 #ifdef CC_TROPHIES
     int trophies = trophies_init();   // with NoTrpDrm; earned achievements are synced below
     if (trophies < 0) log_line("trophies off (0x%08X): is NoTrpDrm under *main?", (unsigned)trophies);
@@ -2474,6 +2628,10 @@ new_game:   // the title again after Exit to Main Menu
 
     AsVm *vm = as_new(vita_loader);
     vm->rand_state = (uint32_t)sceKernelGetProcessTimeWide() ^ 0x9E3779B9u;   // Flash's random() differs each session
+    if (BENCH) {   // but not in CC Bench: the same luck and the same clock each time
+        vm->rand_state = 1;
+        vm->time_ms = bench_time_ms;
+    }
     vm->sound_start = vita_sound_start;
     vm->sound_stop = vita_sound_stop;
     vm->warn = vita_warn;
@@ -2565,6 +2723,7 @@ new_game:   // the title again after Exit to Main Menu
         // only Cross, Circle and the directions), except at character select (its own menu)
         int mini = cc_game_mode != CC_MODE_STORY && !select;
         uint32_t buttons = debug ? 0 : pad_buttons(&pad, level, jump_accepts) | touch_buttons();
+        if (BENCH) buttons = bench_buttons(&g_bench);
         // character select: the button that closed the menu isn't a pick until let go
         if (select_eat && !(held & select_eat)) select_eat = 0;
         if (select_eat) buttons = 0;
@@ -2614,7 +2773,8 @@ new_game:   // the title again after Exit to Main Menu
         acc += now - prev;
         prev = now;
         if (acc > 2 * tick_us) acc = 2 * tick_us;
-        if (pause.open && !g_netgame) acc = 0;   // the game stands still under the menu (not in a Wi-Fi game)
+        if (BENCH && acc > tick_us) acc = tick_us;   // a picture of every tick, however slow
+        if (pause.open && !g_netgame) acc = 0;  // the game stands still under the menu (not in a Wi-Fi game)
 #ifdef CC_NET
         if (g_netgame) {
             net_poll();
@@ -2665,6 +2825,7 @@ new_game:   // the title again after Exit to Main Menu
             SceUInt64 t1 = sceKernelGetProcessTimeWide();
             as_gc(vm);
             SceUInt64 t2 = sceKernelGetProcessTimeWide();
+            if (BENCH) bench_tick(&g_bench, vm, bench_where(vm));
             hitch_script += (t1 - t0) / 1000.0f;
             hitch_gc += (t2 - t1) / 1000.0f;
             hitch_ticks++;
@@ -2681,6 +2842,7 @@ new_game:   // the title again after Exit to Main Menu
             EXIT_TRACE("exit: the game quit to the menu");
         }
         if (cc_save_requested && cc_game_mode == CC_MODE_VOLLEYBALL) cc_save_requested = 0;   // a mini game
+        if (BENCH) cc_save_requested = 0;
         if (cc_save_requested) {
             cc_save_requested = 0;
 #ifdef CC_NET
@@ -2757,6 +2919,8 @@ new_game:   // the title again after Exit to Main Menu
             continue;
         }
         vita2d_set_clear_color(RGBA8(first->bg[0], first->bg[1], first->bg[2], 255));
+        const int time_gpu = BENCH && ticked && bench_wants_gpu(&g_bench);
+        if (time_gpu) vita2d_wait_rendering_done();   // the picture before
         SceUInt64 draw_t0 = sceKernelGetProcessTimeWide();
         draw_frame(&vb, heat_clock);
         if (ticked) heat_clock += 2;   // the shimmer's speed, as when it was drawn 60 times a second
@@ -2802,6 +2966,11 @@ new_game:   // the title again after Exit to Main Menu
         fps_draw();
         SceUInt64 swap_t0 = sceKernelGetProcessTimeWide();
         vita2d_end_drawing();
+        float gpu_ms = -1;
+        if (time_gpu) {
+            vita2d_wait_rendering_done();
+            gpu_ms = ms_between(swap_t0, sceKernelGetProcessTimeWide());
+        }
         vita2d_swap_buffers();
 
         frames++;
@@ -2818,6 +2987,22 @@ new_game:   // the title again after Exit to Main Menu
                      vb.stats.draws, vb.stats.cx_tris, hitch_what);
         if (ticked && !pause.open && last_shown && now - last_shown > 50000 && audio_sfx_pending())
             log_line("  (%d sounds loading)", audio_sfx_pending());
+        if (BENCH) {
+            const BenchPicture p = {hitch_script, hitch_gc, hitch_build, ms_between(draw_t0, swap_t0), ms_between(swap_t0, now),
+                                    last_shown ? ms_between(last_shown, now) : 0, gpu_ms, vm->ops - hitch_ops,
+                                    vb.stats.triangles, vb.stats.draws, vb.stats.masks};
+            char place[32];
+            const char *in = bench_where(vm);
+            if (g_bench.state == BENCH_PLAYING) snprintf(place, sizeof place, "level %d", g_bench.plan.levels[g_bench.at]);
+            else snprintf(place, sizeof place, "%s", in ? in : cc_in_select(vm) ? "character select" : "loading");
+            if (g_bench.state != BENCH_PLAYED) bench_picture(place);
+            bench_measured(&g_bench, &p);
+            if (g_bench.state == BENCH_PLAYED) {
+                bench_level_over(&vb, RGBA8(first->bg[0], first->bg[1], first->bg[2], 255), heat_clock);
+                now = sceKernelGetProcessTimeWide();
+            }
+            if (g_bench.state == BENCH_DONE) break;
+        }
         if (pause.open) last_shown = 0;
         else if (ticked) last_shown = now;
         if (now - last >= 1000000) {
@@ -2828,6 +3013,29 @@ new_game:   // the title again after Exit to Main Menu
             frames = ticks = 0;
             last = now;
         }
+    }
+    if (BENCH) {
+        if (cc_music_stop) cc_music_stop();
+        bench_stage(&g_bench, "end", sceKernelGetProcessTimeWide());
+        bench_say("%s: %d of %d levels played", g_bench.state == BENCH_DONE ? "done" : "stopped", g_bench.reached,
+                  g_bench.plan.nlevels);
+        bench_write();
+        log_flush_wait();
+        char done[64];
+        snprintf(done, sizeof done, "CC Bench: %d of %d levels played", g_bench.reached, g_bench.plan.nlevels);
+        do {
+            vita2d_set_clear_color(RGBA8(20, 20, 24, 255));
+            vita2d_start_drawing();
+            vita2d_clear_screen();
+            game_text(SCREEN_W / 2, 230, 1.6f, 0xffd23c, done);
+            game_text(SCREEN_W / 2, 280, 1.1f, 0xffffff, "The report is in " BENCH_PATH);
+            game_text(SCREEN_W / 2, 320, 1.1f, 0xffffff, "START: quit");
+            vita2d_end_drawing();
+            vita2d_swap_buffers();
+            sceCtrlPeekBufferPositive(0, &pad, 1);
+        } while (!(pad.buttons & SCE_CTRL_START) || pad.buttons & SCE_CTRL_SELECT);
+        exit_to_title = 0;
+        bench_end(&g_bench);
     }
     if (exit_to_title) {   // the game is left: everything of it goes, then the title's menu
 #ifdef CC_NET

@@ -550,3 +550,19 @@ GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own fi
   960x544 none of the 60 levels draws a picture at more than 1.77 of its points to a pixel.
 - That log, 36 minutes: level 11 is below 30 fps (2017 of the 2487 slow frames), its time goes to
   the swap, so to the GPU. Why can't be read from it: its numbers are the counter's.
+
+## CC Bench (2026-12-31)
+- `cmake -DCC_BENCH=ON` makes an app of its own (CCRV00002) that plays levels by itself, after the
+  3DS port's bench. src/bench.c: what to play (bench.cfg), what player 1 holds, the report; main.c
+  asks `if (BENCH)`, a constant, so the game's own build has none of it.
+- The way to a level is the player's: intro, title, Local Game, character select, then
+  f_ChangeLevel from the first level. bench.txt has how long each place took and every time the
+  screen stood still for 300 ms or more: the freezes at the start and at character select.
+- The same each time: no save, random() from a fixed seed (set again until the level is on, as files
+  take any number of ticks to read), getTimer() from the ticks, one picture for every tick.
+- gpu is from the end of the scene to sceGxmFinish, in one picture of ten; the CPU waits then, so
+  those pictures count for nothing else. After a level its last picture is drawn again without the
+  pictures, the small shapes, the large ones (a sixteenth of the screen or more), with nothing
+  filled. In Vita3K the GPU's times mean nothing; the counts and the way through are right.
+- Its log is bench_log.txt; the save, achievements, settings and log.txt are not written.
+- Tests: bench_test.c (with GAME_DIR it plays levels 11, 9 and 7 on the PC, twice the same).
