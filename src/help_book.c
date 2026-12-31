@@ -10,6 +10,7 @@
 #include "as_render.h"
 #include "cc_buttons.h"
 #include "cc_host.h"
+#include "language.h"
 #include "strtab.h"
 
 #include <math.h>
@@ -40,6 +41,10 @@ const float hb_text_scale[HB_TEXT_N] = {1, 1.2f, 1.4f};
 
 static int settings_rows(const HelpBook *hb) { return hb->fresh < 0 ? HB_ROW_FRESH : HB_ROW_FRESH + 1; }
 
+static int pages_of(const HelpBook *hb) {
+    return hb->book == HB_HOWTO ? HB_HOWTO_PAGES : hb->book == HB_ACHIEVEMENTS ? HB_ACHIEVEMENT_PAGES : 1;
+}
+
 int help_book_update(HelpBook *hb, unsigned pressed, float dt, int *sound) {
     *sound = -1;
     hb->time += dt;
@@ -53,9 +58,9 @@ int help_book_update(HelpBook *hb, unsigned pressed, float dt, int *sound) {
         *sound = 1;
         return 0;
     }
-    if (hb->book == HB_HOWTO) {
+    if (pages_of(hb) > 1) {
         int step = pressed & (HB_NEXT | HB_RIGHT) ? 1 : pressed & (HB_PREV | HB_LEFT) ? -1 : 0;
-        if (step && hb->page + step >= 0 && hb->page + step < HB_HOWTO_PAGES) {
+        if (step && hb->page + step >= 0 && hb->page + step < pages_of(hb)) {
             hb->page += step;
             hb->turn = TURN_SECONDS;
             hb->turn_dir = step;
@@ -107,8 +112,9 @@ int help_book_update(HelpBook *hb, unsigned pressed, float dt, int *sound) {
             *sound = 0;
             return 1;
         }
-        if (hb->row == HB_ROW_ITEM_SWITCH) {   // Item Switch: left / right go round its four choices
-            hb->item_switch = (hb->item_switch + step + HB_SWITCH_N) % HB_SWITCH_N;
+        if (hb->row == HB_ROW_ITEM_SWITCH || hb->row == HB_ROW_LANGUAGE) {   // left / right go round the choices
+            if (hb->row == HB_ROW_LANGUAGE) hb->language = (hb->language + step + CC_LANGUAGES) % CC_LANGUAGES;
+            else hb->item_switch = (hb->item_switch + step + HB_SWITCH_N) % HB_SWITCH_N;
             hb->changed = 1;
             *sound = 0;
             return 1;
@@ -173,9 +179,15 @@ static void sprite_frame(Movie *mv, int cid, int frame, Mat m, CXform cx, DrawLi
     render_display_list(mv, &sp->frames[frame], m, cx, 0, out);
 }
 
-static const char *words(const char *key, const char *fallback) {
-    const char *s = strtab_get(key);
-    return s ? s : fallback;
+static const char *words(const char *key, const char *fallback) { return strtab_say(key, fallback); }
+
+// The page is neither light nor dark: white, as the original's words are, is pale on it, so they
+// are in ink. The chosen line is yellow, on a band of that ink.
+static const uint32_t INK = 0x1c1206, DONE = 0x0c3408;
+
+static uint32_t pulse(float time) {   // the chosen line's yellow, as the pause menu's
+    int v = (int)(sinf(time * 10) * 34 + 221) & 255;
+    return (uint32_t)v << 16 | (uint32_t)v << 8;
 }
 
 // a line of the game font in rgb at stage x, y (y: the middle of the line); align 0 right,
@@ -186,6 +198,19 @@ static void text(DrawList *out, float k, const char *s, float x, float y, float 
     Mat m = {k, 0, 0, k, 0, 0};
     CXform cx = {{(rgb >> 16 & 255) / 255.0f, (rgb >> 8 & 255) / 255.0f, (rgb & 255) / 255.0f, alpha}, {0, 0, 0, 0}};
     as_render_host_text(s, x, y, size / 20, size / 20, align, m, cx, out);
+}
+
+static float text_width(const char *s, float size) { return as_render_host_text_width(s) * size / 20; }
+
+// the size at which s is no wider than w
+static float size_in(const char *s, float size, float w) {
+    float is = text_width(s, size);
+    return is > w && w > 0 ? size * w / is : size;
+}
+
+static void text_in(DrawList *out, float k, const char *s, float x, float y, float size, int align, float w, uint32_t rgb,
+                    float alpha) {
+    text(out, k, s, x, y, size_in(s, size, w), align, rgb, alpha);
 }
 
 // a straight stroke from a to b (stage pixels), w wide
@@ -222,6 +247,12 @@ static void stroke(DrawList *out, float k, float ax, float ay, float bx, float b
     Mat m = {k / 20, 0, 0, k / 20, 0, 0};
     CXform cx = {{1, 1, 1, alpha}, {0, 0, 0, 0}};
     render_shape(sh, m, cx, out);
+}
+
+// the band of ink under a chosen line, from x0 to x1, its middle at y
+static void band(DrawList *out, float k, float x0, float x1, float y, float h, float alpha) {
+    static const uint8_t c[4] = {INK >> 16 & 255, INK >> 8 & 255, INK & 255, 255};
+    stroke(out, k, x0, y, x1, y, h, c, 0.9f * alpha);
 }
 
 typedef struct {
@@ -307,8 +338,6 @@ static void button(DrawList *out, Movie *mv, int cid, const float b[4], float k,
     render_char(mv, cid, m, cx, 0, out);
 }
 
-static const uint32_t INK = 0xffffff, TITLE = 0xffffff;   // the book's text fields are all white
-
 // FRESHLOGO.swf's "fresh" sticker (the app sets help_book_fresh_logo): its id, or -1
 Movie *help_book_fresh_logo;
 static float g_logo_b[4], g_logo_w, g_logo_h;
@@ -392,8 +421,11 @@ static void howto_page(DrawList *out, Art *a, float k, int page, float alpha) {
         int al = et->align == 1 ? 0 : et->align == 2 ? 2 : 1;
         float sx, sy;
         to_stage(a, x, y, &sx, &sy);
-        uint32_t rgb = (uint32_t)et->color[0] << 16 | (uint32_t)et->color[1] << 8 | et->color[2];
-        text(out, k, s, sx, sy, size * place_scale(a) * 1.15f, al, rgb, alpha * et->color[3] / 255.0f);
+        // larger than the original's as long as the field has the width, and not much smaller than
+        // that for a long word (nothing is beside the narrow fields)
+        size *= place_scale(a);
+        size = fmaxf(size_in(s, size * 1.25f, (x1 - x0) * place_scale(a)), size * 1.1f);
+        text(out, k, s, sx, sy, size, al, INK, alpha * et->color[3] / 255.0f);
     }
 }
 
@@ -428,7 +460,7 @@ static void page_title(DrawList *out, const Art *a, float k, const char *s, floa
     book_middle(a, &x, &y, &w);
     float tx, ty;
     to_stage(a, 0, 55, &tx, &ty);   // where the How to Play titles sit
-    text(out, k, s, x, ty, 28 * 1.15f * place_scale(a), 2, TITLE, alpha);
+    text(out, k, s, x, ty, 36 * place_scale(a), 2, INK, alpha);
 }
 
 // Controls: laid out like the original's "controls" clip: the pad in the middle of the book,
@@ -443,7 +475,7 @@ static void controls_page(DrawList *out, Art *a, float k, const HelpBook *hb, fl
     book_middle(a, &mx, &my, &bw);
     float S = place_scale(a) * 1.4f;           // the clip's pixels -> stage pixels (a little bigger than the original)
     float ox = mx, oy = my + 52 * place_scale(a);   // the clip's origin
-    float vs = 290.0f / 300 * S;               // the Vita, 290 clip pixels across
+    float vs = 250.0f / 300 * S;               // the Vita, 250 clip pixels across: the words need room
     float vx = ox, vy = oy - 18 * S;
     Mat vm = {vs * k / 20, 0, 0, vs * k / 20, vx * k, vy * k};
     CXform cx = {{1, 1, 1, alpha}, {0, 0, 0, 0}};
@@ -480,34 +512,32 @@ static void controls_page(DrawList *out, Art *a, float k, const HelpBook *hb, fl
     static const char *act_key[CC_ACTIONS] = {"help.controls.light", "help.controls.heavy", "help.controls.jump",
                                               "help.controls.item", "help.controls.block", "help.controls.magic"};
     static const char *act_fb[CC_ACTIONS] = {"Light Attack", "Heavy Attack", "Jump", "Use Item", "Block", "Magic"};
-    float size = 19 * S, gap = 26 * S;
+    float gap = 27 * S;
     float lx = vx - 150 * vs - 16 * S, rx = vx + 150 * vs + 16 * S;
+    const float edge[2] = {64, 784};           // how far the words may reach, over the vines
     int nl = sizeof left / sizeof *left, nr = sizeof right / sizeof *right;
     for (int side = 0; side < 2; side++) {
         int n = side ? nr : nl;
         const Row *rows = side ? right : left;
         for (int i = 0; i < n; i++) {
             int spot = rows[i].spot, btn = rows[i].btn;
-            const char *s = words(rows[i].key, rows[i].fallback);
-            uint32_t c = INK;
-            if (btn >= 0) {
-                for (int act = 0; act < CC_ACTIONS; act++)
-                    if (cc_bind[act] == btn) s = words(act_key[act], act_fb[act]);
-                if (btn == CONTROL_ROWS[hb->row]) {   // as Settings' chosen row
-                    int v = (int)(sinf(hb->time * 10) * 34 + 221) & 255;
-                    c = (uint32_t)v << 16 | (uint32_t)v << 8;
-                }
-            }
+            const char *s = NULL;
+            const int chosen = btn == CONTROL_ROWS[hb->row];
+            if (btn < 0) s = words(rows[i].key, rows[i].fallback);
+            for (int act = 0; act < CC_ACTIONS; act++)
+                if (cc_bind[act] == btn) s = words(act_key[act], act_fb[act]);
             float ty = vy + rows[i].row * gap;
             float tx = side ? rx : lx;
-            text(out, k, s, tx, ty, size, side ? 1 : 0, c, alpha);
-            if (btn == CONTROL_ROWS[hb->row]) {   // arrows either side: left/right change it
-                float w = as_render_host_text_width(s) * size / 20, x0 = side ? tx : tx - w;
-                text(out, k, "<", x0 - 9 * S, ty, size, 2, c, alpha);
-                text(out, k, ">", x0 + w + 9 * S, ty, size, 2, c, alpha);
+            const float size = size_in(s, 20 * S, fabsf(edge[side] - tx) - (chosen ? 16 * S : 0));
+            if (chosen) {   // as Settings' chosen row, with arrows either side: left/right change it
+                float w = text_width(s, size), x0 = side ? tx : tx - w;
+                band(out, k, x0 - 15 * S, x0 + w + 15 * S, ty, gap - 2, alpha);
+                text(out, k, "<", x0 - 9 * S, ty, size, 2, pulse(hb->time), alpha);
+                text(out, k, ">", x0 + w + 9 * S, ty, size, 2, pulse(hb->time), alpha);
             }
+            text(out, k, s, tx, ty, size, side ? 1 : 0, chosen ? pulse(hb->time) : INK, alpha);
             float ex = tx + (side ? -5 : 5) * S, sx = px[spot], sy = py[spot];
-            if (btn == CONTROL_ROWS[hb->row]) ex += (side ? -10 : 10) * S;   // past the arrow
+            if (chosen) ex += (side ? -10 : 10) * S;   // past the arrow
             // the line stops at the edge of the control
             float r = (spot == CC_VITA_L || spot == CC_VITA_R ? 12 : spot == CC_VITA_DPAD ? 18
                        : spot == CC_VITA_LSTICK || spot == CC_VITA_RSTICK ? 15 : 8.5f) * vs;
@@ -517,15 +547,15 @@ static void controls_page(DrawList *out, Art *a, float k, const HelpBook *hb, fl
     }
 }
 
-// one "volume" bar: its frame, the highlight when chosen, and level blocks lit
-static void volume_bar(DrawList *out, Art *a, float k, float x, float y, float w, int level, int chosen,
+// one "volume" bar from x on, in w by h: its frame, the highlight when chosen, and level blocks lit
+static void volume_bar(DrawList *out, Art *a, float k, float x, float y, float w, float h, int level, int chosen,
                        float alpha) {
     Movie *mv = a->mv;
     if (a->volume < 0) return;
-    float bw = a->volume_b[2] - a->volume_b[0];
-    if (bw <= 0) return;
-    float s = w / bw;
-    Mat m = {s * k / 20, 0, 0, s * k / 20, (x - (a->volume_b[0] + a->volume_b[2]) / 2 * s) * k,
+    float bw = a->volume_b[2] - a->volume_b[0], bh = a->volume_b[3] - a->volume_b[1];
+    if (bw <= 0 || bh <= 0) return;
+    float s = fminf(w / bw, h / bh);
+    Mat m = {s * k / 20, 0, 0, s * k / 20, (x - a->volume_b[0] * s) * k,
              (y - (a->volume_b[1] + a->volume_b[3]) / 2 * s) * k};
     CXform cx = {{1, 1, 1, alpha}, {0, 0, 0, 0}};
     const Sprite *vs = mv->chars[a->volume].ptr;
@@ -544,8 +574,7 @@ static void volume_bar(DrawList *out, Art *a, float k, float x, float y, float w
 }
 
 // Settings: one line a row, its name on the left of the middle and its setting on the right
-// (the volume bars small beside their names, the choices between arrows), so the seven rows
-// fit the page
+// (the volume bars beside their names, the choices between arrows), as large as fit the page
 static void settings_page(DrawList *out, Art *a, float k, const HelpBook *hb, float alpha) {
     book_art(out, a, k, alpha);
     page_title(out, a, k, words("help.title.settings", "Settings"), alpha);
@@ -553,43 +582,41 @@ static void settings_page(DrawList *out, Art *a, float k, const HelpBook *hb, fl
     book_middle(a, &mx, &my, &bw);
     static const char *keys[] = {"help.settings.music",      "help.settings.sfx",     "help.settings.autopotion",
                                  "help.settings.itemswitch", "help.settings.hudsize", "help.settings.textsize",
-                                 "help.settings.fresh"};
+                                 "help.settings.language",   "help.settings.fresh"};
     static const char *fb[] = {"Music Volume", "SFX Volume",     "Auto Potion", "Item Switch",
-                               "HUD Size",     "Menu Text Size", "FRESH Look"};
+                               "HUD Size",     "Menu Text Size", "Language",    "FRESH Look"};
     float sc = place_scale(a);
     int rows = settings_rows(hb);
-    float gap = 18 * sc, ls = 26 * sc;   // between the two columns; the words' size
-    float step = (rows > HB_ROW_FRESH ? 46 : 52) * sc;
-    float y0 = my - 110 * sc - step * (rows - 6) / 2;
+    float top, bottom, dummy;   // between the sword under the title and the prompts
+    to_stage(a, 0, 84, &dummy, &top);
+    to_stage(a, 0, 430, &dummy, &bottom);
+    float step = fminf((bottom - top) / rows, 48 * sc), ls = fminf(step * 0.76f, 34 * sc);   // the rows; their words' size
+    float gap = 14 * sc, w = 306 * sc;   // between the two columns; how wide each may be
+    float y0 = (top + bottom) / 2 - step * (rows - 1) / 2;
     for (int r = 0; r < rows; r++) {
         float y = y0 + r * step;
-        uint32_t c = INK;
-        if (r == hb->row) {   // the chosen row pulses yellow like the pause menu's chosen line
-            int v = (int)(sinf(hb->time * 10) * 34 + 221) & 255;
-            c = (uint32_t)v << 16 | (uint32_t)v << 8;
-        }
+        uint32_t c = r == hb->row ? pulse(hb->time) : INK;
         float lx = mx - gap, vx = mx + gap;   // the name ends at lx, the setting starts at vx
+        if (r == hb->row) band(out, k, lx - w - 10 * sc, vx + w + 10 * sc, y, step - 2, alpha);
         if (r == HB_ROW_FRESH) {   // FRESH Look is a beta: heavy on the Vita, so it says so
             char label[96];
             int logo = fresh_logo_cid();
             if (logo >= 0) {   // the title's FRESH sticker in place of the word, then "Look (BETA)"
                 snprintf(label, sizeof label, "%s %s", words("help.settings.fresh_rest", "Look"),
                          words("help.settings.beta", "(BETA)"));
-                float lh = ls * 1.4f, lw = lh * g_logo_w / g_logo_h, sp = ls * 0.3f;
-                float tw = as_render_host_text_width(label) * ls / 20;
-                float x0 = lx - (lw + sp + tw);
+                float lh = fminf(ls * 1.4f, step), lw = lh * g_logo_w / g_logo_h, sp = ls * 0.3f;
+                float ts = size_in(label, ls, w - lw - sp), x0 = lx - (lw + sp + text_width(label, ts));
                 button(out, help_book_fresh_logo, logo, g_logo_b, k, x0 + lw / 2, y, fmaxf(lw, lh), alpha);
-                text(out, k, label, x0 + lw + sp, y, ls, 1, c, alpha);
+                text(out, k, label, x0 + lw + sp, y, ts, 1, c, alpha);
             } else {
                 snprintf(label, sizeof label, "%s %s", words(keys[r], fb[r]), words("help.settings.beta", "(BETA)"));
-                text(out, k, label, lx, y, ls, 0, c, alpha);
+                text_in(out, k, label, lx, y, ls, 0, w, c, alpha);
             }
         } else {
-            text(out, k, words(keys[r], fb[r]), lx, y, ls, 0, c, alpha);
+            text_in(out, k, words(keys[r], fb[r]), lx, y, ls, 0, w, c, alpha);
         }
         if (r <= HB_ROW_SFX) {
-            float w = bw * 0.2f;
-            volume_bar(out, a, k, vx + w / 2, y + 2 * sc, w, hb->volume[r], r == hb->row, alpha);
+            volume_bar(out, a, k, vx, y, w, step - 5 * sc, hb->volume[r], r == hb->row, alpha);
             continue;
         }
         const char *v;
@@ -613,17 +640,18 @@ static void settings_page(DrawList *out, Art *a, float k, const HelpBook *hb, fl
             v = words(tk[hb->text_size], tf[hb->text_size]);
             first = hb->text_size == 0;
             last = hb->text_size == HB_TEXT_N - 1;
+        } else if (r == HB_ROW_LANGUAGE) {
+            v = cc_language_name(hb->language);   // (in itself, to find it whatever is on)
         } else {
             static const char *vk[2] = {"help.settings.off", "help.settings.on"};
             static const char *vf[2] = {"Off", "On"};
             int on = r == HB_ROW_AUTO_POTION ? hb->auto_potion : hb->fresh;
             v = words(vk[on], vf[on]);
         }
-        float aw = as_render_host_text_width("<") * ls / 20 + 8 * sc;
-        float w = as_render_host_text_width(v) * ls / 20;
+        float aw = text_width("<", ls) + 8 * sc, vs = size_in(v, ls, w - 2 * aw);
         text(out, k, "<", vx, y, ls, 1, c, first ? alpha * 0.3f : alpha);
-        text(out, k, v, vx + aw, y, ls, 1, c, alpha);
-        text(out, k, ">", vx + aw + w + 8 * sc, y, ls, 1, c, last ? alpha * 0.3f : alpha);
+        text(out, k, v, vx + aw, y, vs, 1, c, alpha);
+        text(out, k, ">", vx + aw + text_width(v, vs) + 8 * sc, y, ls, 1, c, last ? alpha * 0.3f : alpha);
     }
 }
 
@@ -648,33 +676,27 @@ static int wrap(const char **s, float w, float size, char *line, int cap) {
     return 1;
 }
 
-// left-aligned words with a dark shadow down and right, so they read on the light page
-static void shadow_text(DrawList *out, float k, const char *s, float x, float y, float size, uint32_t rgb,
-                        float alpha) {
-    float o = fmaxf(1.2f, size / 12);
-    text(out, k, s, x + o, y + o, size, 1, 0x1a1408, alpha * 0.9f);
-    text(out, k, s, x, y, size, 1, rgb, alpha);
-}
-
-// Achievements: the twelve on the book's two pages, each with a tick when it's unlocked,
+// Achievements: the twelve, six a page in two columns, each with a tick when it's unlocked,
 // its name and what it asks for; the locked ones dimmed
-static void achievements_page(DrawList *out, Art *a, float k, const HelpBook *hb, float alpha) {
-    static const uint8_t TICK[4] = {0x9c, 0xf0, 0x5a, 255}, BOX[4] = {0xff, 0xff, 0xff, 255},
+#define ACHIEVEMENTS_A_PAGE (CC_ACHIEVEMENTS / HB_ACHIEVEMENT_PAGES)
+static void achievements_page(DrawList *out, Art *a, float k, const HelpBook *hb, int page, float alpha) {
+    static const uint8_t TICK[4] = {0x9c, 0xf0, 0x5a, 255}, BOX[4] = {INK >> 16 & 255, INK >> 8 & 255, INK & 255, 255},
                          SHADOW[4] = {0, 0, 0, 255};
     book_art(out, a, k, alpha);
     int n = 0;
     for (int id = 1; id <= CC_ACHIEVEMENTS; id++) n += hb->achieved >> id & 1;
-    char title[64];
+    char title[96];
     snprintf(title, sizeof title, "%s  %d / %d", words("help.title.achievements", "Achievements"), n, CC_ACHIEVEMENTS);
     page_title(out, a, k, title, alpha);
     float sc = place_scale(a);
-    for (int id = 1; id <= CC_ACHIEVEMENTS; id++) {
-        int col = (id - 1) / 6, row = (id - 1) % 6, got = hb->achieved >> id & 1;
+    const int first = page * ACHIEVEMENTS_A_PAGE + 1, rows = ACHIEVEMENTS_A_PAGE / 2;
+    for (int id = first; id < first + ACHIEVEMENTS_A_PAGE && id <= CC_ACHIEVEMENTS; id++) {
+        int col = (id - first) / rows, row = (id - first) % rows, got = hb->achieved >> id & 1;
         float bx, by;
-        to_stage(a, col ? 448 : 104, 108 + row * 57, &bx, &by);
-        float al = alpha * (got ? 1 : 0.8f);
+        to_stage(a, col ? 434 : 120, 112 + row * 108, &bx, &by);
+        float al = alpha * (got ? 1 : 0.75f);
         // the box, and the tick in it
-        float r = 8 * sc;
+        float r = 10 * sc;
         stroke(out, k, bx - r, by - r, bx + r, by - r, 2 * sc, BOX, al);
         stroke(out, k, bx + r, by - r, bx + r, by + r, 2 * sc, BOX, al);
         stroke(out, k, bx + r, by + r, bx - r, by + r, 2 * sc, BOX, al);
@@ -686,88 +708,97 @@ static void achievements_page(DrawList *out, Art *a, float k, const HelpBook *hb
             stroke(out, k, bx - r * 0.7f, by, bx - r * 0.1f, by + r * 0.8f, 4 * sc, TICK, alpha);
             stroke(out, k, bx - r * 0.1f, by + r * 0.8f, bx + r * 1.2f, by - r * 1.1f, 4 * sc, TICK, alpha);
         }
-        float tx = bx + 20 * sc;
-        shadow_text(out, k, cc_achievement_name(id), tx, by, 21 * sc, got ? 0xffff99 : 0xd8d8d8, al);
+        const float tx = bx + 24 * sc, w = 276 * sc, size = 21 * sc;
+        text_in(out, k, cc_achievement_name(id), tx, by, 27 * sc, 1, w, got ? DONE : INK, al);
         const char *how = cc_achievement_how(id);
-        char line[96];
-        float ly = by + 19 * sc;
-        for (int l = 0; l < 2 && wrap(&how, 280 * sc, 16 * sc, line, sizeof line); l++, ly += 16 * sc)
-            shadow_text(out, k, line, tx, ly, 16 * sc, INK, al);
+        char line[160];
+        float ly = by + 28 * sc;
+        for (int l = 0; l < 3 && wrap(&how, w, size, line, sizeof line); l++, ly += 22 * sc)
+            text_in(out, k, line, tx, ly, size, 1, w, INK, al);
     }
 }
 
-// the button prompts along the bottom: a clip and its word
-static void prompt(DrawList *out, Art *a, float k, int cid, const float b[4], float x, const char *label,
+// a page turning over what is drawn: left seconds of it to go, dir 1 forward, -1 back
+static void page_turn(DrawList *out, Art *a, float k, float left, int dir, float alpha) {
+    if (left <= 0 || a->pageturn < 0) return;
+    float t = 1 - left / TURN_SECONDS;
+    int first = dir > 0 ? 1 : 17, last = dir > 0 ? 16 : 29;
+    int fr = first + (int)(t * (last - first) + 0.5f);
+    Mat screen = {k, 0, 0, k, 0, 0};
+    CXform cx = {{1, 1, 1, alpha}, {0, 0, 0, 0}};
+    sprite_frame(a->mv, a->pageturn, fr, mat_mul(screen, a->place), cx, out);
+}
+
+// The prompts along the bottom: a button at x and its word after it, up to x1. (Where they are:
+// the page before, its number, the page after or what the page's own button does, and Back.)
+static const float PROMPT_Y = 448, PROMPT_SIZE = 24;
+static const float PREV_X = 92, PAGE_X = 400, NEXT_X = 480, BACK_X = 652, PROMPT_X1 = 758;
+
+static void prompt(DrawList *out, Art *a, float k, int cid, const float b[4], float x, float x1, const char *label,
                    float alpha) {
-    float y = 452;
-    button(out, a->mv, cid, b, k, x, y, cid == a->trig[0] || cid == a->trig[1] ? 40 : 26, alpha);
-    text(out, k, label, x + (cid == a->trig[0] || cid == a->trig[1] ? 26 : 18), y, 16, 1, 0xdddddd, alpha);
+    const float d = cid == a->trig[0] || cid == a->trig[1] ? 44 : 32, tx = x + d / 2 + 6;
+    button(out, a->mv, cid, b, k, x, PROMPT_Y, d, alpha);
+    text_in(out, k, label, tx, PROMPT_Y, PROMPT_SIZE, 1, x1 - tx, INK, alpha);
 }
 
 // the page-turn prompts: the D-pad with the way to press lit
-static void dpad_prompt(DrawList *out, Art *a, float k, int right, float x, const char *label, float alpha) {
-    float y = 452, d = 30;
-    Mat m = {d / 34 * k / 20, 0, 0, d / 34 * k / 20, x * k, y * k};
+static void dpad_prompt(DrawList *out, Art *a, float k, int right, float x, float x1, const char *label, float alpha) {
+    const float d = 36, tx = x + d / 2 + 6;
+    Mat m = {d / 34 * k / 20, 0, 0, d / 34 * k / 20, x * k, PROMPT_Y * k};
     CXform cx = {{1, 1, 1, alpha}, {0, 0, 0, 0}};
     render_shape(&a->dpad[right], m, cx, out);
-    text(out, k, label, x + d / 2 + 6, y, 16, 1, 0xdddddd, alpha);
+    text_in(out, k, label, tx, PROMPT_Y, PROMPT_SIZE, 1, x1 - tx, INK, alpha);
+}
+
+// a book of several pages: which one it is, and the ways to turn
+static void page_prompts(DrawList *out, Art *a, float k, int page, int pages, float alpha) {
+    char pg[16];
+    snprintf(pg, sizeof pg, "%d / %d", page + 1, pages);
+    text(out, k, pg, PAGE_X, PROMPT_Y, PROMPT_SIZE, 2, INK, alpha);
+    if (page > 0) dpad_prompt(out, a, k, 0, PREV_X, PAGE_X - 40, words("help.prev", "prev"), alpha);
+    if (page < pages - 1) dpad_prompt(out, a, k, 1, NEXT_X, BACK_X - 24, words("help.next", "next"), alpha);
 }
 
 void help_book_build(const HelpBook *hb, Movie *mv, float k, DrawList *out) {
     Art *a = art_for(mv);
     float alpha = hb->alpha;
-    if (hb->book == HB_HOWTO) {
+    if (hb->book == HB_HOWTO || hb->book == HB_ACHIEVEMENTS) {
         // turning: the old page under the flip for its first half, the new one after
         int page = hb->page;
         if (hb->turn > TURN_SECONDS / 2) page -= hb->turn_dir;
-        howto_page(out, a, k, page, alpha);
-        if (hb->turn > 0 && a->pageturn >= 0) {
-            float t = 1 - hb->turn / TURN_SECONDS;
-            int first = hb->turn_dir > 0 ? 1 : 17, last = hb->turn_dir > 0 ? 16 : 29;
-            int fr = first + (int)(t * (last - first) + 0.5f);
-            Mat screen = {k, 0, 0, k, 0, 0};
-            CXform cx = {{1, 1, 1, alpha}, {0, 0, 0, 0}};
-            sprite_frame(mv, a->pageturn, fr, mat_mul(screen, a->place), cx, out);
-        }
-        char pg[16];
-        snprintf(pg, sizeof pg, "%d / %d", hb->page + 1, HB_HOWTO_PAGES);
-        text(out, k, pg, STAGE_W / 2, 452, 16, 2, 0xdddddd, alpha);
-        if (hb->page > 0) dpad_prompt(out, a, k, 0, STAGE_W * 0.16f, words("help.prev", "prev"), alpha);
-        if (hb->page < HB_HOWTO_PAGES - 1) dpad_prompt(out, a, k, 1, STAGE_W * 0.66f, words("help.next", "next"), alpha);
+        if (hb->book == HB_HOWTO) howto_page(out, a, k, page, alpha);
+        else achievements_page(out, a, k, hb, page, alpha);
+        page_turn(out, a, k, hb->turn, hb->turn_dir, alpha);
+        page_prompts(out, a, k, hb->page, pages_of(hb), alpha);
     } else if (hb->book == HB_CONTROLS) {
         controls_page(out, a, k, hb, alpha);
-        dpad_prompt(out, a, k, 1, STAGE_W * 0.14f, words("help.change", "change"), alpha);
+        dpad_prompt(out, a, k, 1, PREV_X, 330, words("help.change", "change"), alpha);
         if (!cc_bind_is_default())
-            prompt(out, a, k, a->buttons[3], a->button_b[3], STAGE_W * 0.46f, words("help.defaults", "Defaults"), alpha);
-    } else if (hb->book == HB_ACHIEVEMENTS) {
-        achievements_page(out, a, k, hb, alpha);
+            prompt(out, a, k, a->buttons[3], a->button_b[3], 370, BACK_X - 24, words("help.defaults", "Defaults"), alpha);
     } else {
         settings_page(out, a, k, hb, alpha);
     }
-    prompt(out, a, k, a->buttons[1], a->button_b[1], STAGE_W * 0.82f, words("help.back", "Back"), alpha);
+    prompt(out, a, k, a->buttons[1], a->button_b[1], BACK_X, PROMPT_X1, words("help.back", "Back"), alpha);
 }
 
 // ---- a page for other menus ------------------------------------------------------------
 
-static uint32_t pulse(float time) {   // the chosen line's yellow, as Settings'
-    int v = (int)(sinf(time * 10) * 34 + 221) & 255;
-    return (uint32_t)v << 16 | (uint32_t)v << 8;
-}
-
 void help_book_build_page(const HbPage *pg, Movie *mv, float k, DrawList *out) {
-    static const uint8_t BOX[4] = {0xff, 0xff, 0xff, 255};
+    static const uint8_t BOX[4] = {INK >> 16 & 255, INK >> 8 & 255, INK & 255, 255};
     Art *a = art_for(mv);
     float alpha = pg->alpha, sc = place_scale(a);
     book_art(out, a, k, alpha);
     if (pg->title) page_title(out, a, k, pg->title, alpha);
     float mx, my, bw;
     book_middle(a, &mx, &my, &bw);
-    float dummy, y0, gap = 40 * sc;
-    to_stage(a, 0, 135, &dummy, &y0);
+    float dummy, y0, gap = 44 * sc, w = 600 * sc;
+    to_stage(a, 0, 118, &dummy, &y0);
     for (int i = 0; i < pg->nlines && i < HB_PAGE_LINES; i++) {
         if (!pg->line[i] || !*pg->line[i]) continue;
-        uint32_t c = i == pg->chosen ? pulse(pg->time) : INK;
-        text(out, k, pg->line[i], mx, y0 + i * gap, 26 * sc, 2, c, alpha);
+        const float size = size_in(pg->line[i], 32 * sc, w), half = text_width(pg->line[i], size) / 2 + 16 * sc;
+        const int chosen = i == pg->chosen;
+        if (chosen) band(out, k, mx - half, mx + half, y0 + i * gap, gap - 2, alpha);
+        text(out, k, pg->line[i], mx, y0 + i * gap, size, 2, chosen ? pulse(pg->time) : INK, alpha);
     }
     if (pg->code) {
         // letters in boxes, centred, a wider gap at each '-'
@@ -789,6 +820,7 @@ void help_book_build_page(const HbPage *pg, Movie *mv, float k, DrawList *out) {
             stroke(out, k, bx1, by0, bx1, by1, w, BOX, al);
             stroke(out, k, bx1, by1, bx0, by1, w, BOX, al);
             stroke(out, k, bx0, by1, bx0, by0, w, BOX, al);
+            if (chosen) band(out, k, bx0, bx1, cy, h, alpha);
             char ch[2] = {*p, 0};
             text(out, k, ch, x + cw / 2, cy + 2 * sc, 38 * sc, 2, chosen ? pulse(pg->time) : INK, alpha);
             if (chosen) {   // up and down arrows: Up / Down change it
@@ -804,20 +836,13 @@ void help_book_build_page(const HbPage *pg, Movie *mv, float k, DrawList *out) {
     }
     if (pg->note && *pg->note) {
         const char *s = pg->note;
-        char line[128];
+        char line[192];
         float ny;
-        to_stage(a, 0, 362, &dummy, &ny);
-        for (int l = 0; l < 2 && wrap(&s, 560 * sc, 18 * sc, line, sizeof line); l++, ny += 21 * sc)
-            text(out, k, line, mx, ny, 18 * sc, 2, 0xe8e0d0, alpha);
+        to_stage(a, 0, 366, &dummy, &ny);
+        for (int l = 0; l < 2 && wrap(&s, w, 23 * sc, line, sizeof line); l++, ny += 25 * sc)
+            text_in(out, k, line, mx, ny, 23 * sc, 2, w, INK, alpha);
     }
-    if (pg->turn > 0 && a->pageturn >= 0) {   // as How to Play's: the flip over the page
-        float t = 1 - pg->turn / TURN_SECONDS;
-        int first = pg->turn_dir > 0 ? 1 : 17, last = pg->turn_dir > 0 ? 16 : 29;
-        int fr = first + (int)(t * (last - first) + 0.5f);
-        Mat screen = {k, 0, 0, k, 0, 0};
-        CXform cx = {{1, 1, 1, alpha}, {0, 0, 0, 0}};
-        sprite_frame(mv, a->pageturn, fr, mat_mul(screen, a->place), cx, out);
-    }
-    if (pg->accept) prompt(out, a, k, a->buttons[0], a->button_b[0], STAGE_W * 0.60f, pg->accept, alpha);
-    if (pg->back) prompt(out, a, k, a->buttons[1], a->button_b[1], STAGE_W * 0.82f, pg->back, alpha);
+    page_turn(out, a, k, pg->turn, pg->turn_dir, alpha);   // as How to Play's
+    if (pg->accept) prompt(out, a, k, a->buttons[0], a->button_b[0], 440, BACK_X - 24, pg->accept, alpha);
+    if (pg->back) prompt(out, a, k, a->buttons[1], a->button_b[1], BACK_X, PROMPT_X1, pg->back, alpha);
 }

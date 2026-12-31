@@ -12,11 +12,13 @@ enum { HB_HOWTO, HB_CONTROLS, HB_SETTINGS, HB_ACHIEVEMENTS };   // ACHIEVEMENTS:
 // buttons for help_book_update
 enum { HB_UP = 1, HB_DOWN = 2, HB_LEFT = 4, HB_RIGHT = 8, HB_PREV = 16, HB_NEXT = 32, HB_BACK = 64, HB_RESET = 128 };
 #define HB_HOWTO_PAGES 7
+#define HB_ACHIEVEMENT_PAGES 2
 #define HB_VOLUME_STEPS 10
 // Settings' Item Switch: bit 1 the front touch screen, bit 2 the rear pad (left half previous, right next)
 enum { HB_SWITCH_STICK, HB_SWITCH_FRONT, HB_SWITCH_REAR, HB_SWITCH_BOTH, HB_SWITCH_N };
 // Settings' rows, top to bottom (FRESH Look only on the title's, with its files)
-enum { HB_ROW_MUSIC, HB_ROW_SFX, HB_ROW_AUTO_POTION, HB_ROW_ITEM_SWITCH, HB_ROW_HUD, HB_ROW_TEXT, HB_ROW_FRESH };
+enum { HB_ROW_MUSIC, HB_ROW_SFX, HB_ROW_AUTO_POTION, HB_ROW_ITEM_SWITCH, HB_ROW_HUD, HB_ROW_TEXT, HB_ROW_LANGUAGE,
+       HB_ROW_FRESH };
 // Settings' HUD Size (the players' corners in levels) and Menu Text Size (the pause menu's
 // words): their choices and the scale each draws at
 #define HB_HUD_N 4
@@ -25,12 +27,13 @@ enum { HB_ROW_MUSIC, HB_ROW_SFX, HB_ROW_AUTO_POTION, HB_ROW_ITEM_SWITCH, HB_ROW_
 extern const float hb_hud_scale[HB_HUD_N], hb_text_scale[HB_TEXT_N];
 
 typedef struct {
-    int book, page;            // page: How to Play's page, 0..6
+    int book, page;            // page: How to Play's page, 0..6, or Achievements', 0..1
     int row;                   // Settings: HB_ROW_*; Controls: the chosen button
     int volume[2];             // 0..HB_VOLUME_STEPS
     int item_switch;           // HB_SWITCH_*: touch that switches items, besides the right stick
     int hud_size;              // 0..HB_HUD_N-1: Small, Normal, Large, Extra Large
     int text_size;             // 0..HB_TEXT_N-1: Normal, Large, Extra Large
+    int language;              // CC_ENGLISH.. (language.h): the app switches the texts to it
     int auto_potion;           // 1: a hit that would end you drinks a health potion instead
     int fresh;                 // 1: the PC's redrawn knights and portraits (paint_jr.h); -1: no row (no files)
     int changed;               // the settings or buttons (cc_bind) changed since the book opened
@@ -54,8 +57,8 @@ void help_book_build(const HelpBook *hb, Movie *pause_swf, float k, DrawList *ou
 extern Movie *help_book_fresh_logo;
 
 // A page of the same book for other menus (the Wi-Fi lobby): a title, lines down the middle
-// (one chosen, pulsing like Settings' rows; the rest white), a big code in boxes (one box
-// chosen), a small note near the bottom, and the Cross / Circle prompts.
+// (one chosen, pulsing like Settings' rows; the rest in ink), a big code in boxes (one box
+// chosen), a note near the bottom, and the accept / back prompts.
 #define HB_PAGE_LINES 8
 typedef struct {
     const char *title;

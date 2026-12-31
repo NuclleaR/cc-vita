@@ -1,9 +1,9 @@
 // The pause menu castle.exe draws (its PauseMenu, 2012 build) on a stage of 848x480: the
-// lines 30 apart around 60 below the middle, the title at 70, the button prompts at 425,
-// the chosen line pulsing yellow and flashing when picked, each page fading in and out in
-// a fifth of a second. Online-only lines (Download Content, Leaderboards, Players) are left
-// out. The words are the game's English ones (castle.exe's table isn't readable on the
-// Vita); the art is PAUSE.swf's.
+// title at the top, the lines under it (the original has them small, 30 apart), the button
+// prompts at the bottom, the chosen line pulsing yellow and flashing when picked, each page
+// fading in and out in a fifth of a second. Online-only lines (Download Content,
+// Leaderboards, Players) are left out. The words are the game's English ones, or the
+// translation's (strtab.h); the art is PAUSE.swf's.
 #include "pause_menu.h"
 #include "as_render.h"
 #include "help_book.h"
@@ -16,42 +16,57 @@
 #define STAGE_W 848.0f
 #define STAGE_H 480.0f
 
+// The sizes of the words, for the font's 20 pixels. The original's (1.25, 0.84 and 0.7) are for a
+// television: on the Vita's screen the lines were hard to read.
+#define TITLE_TEXT 1.9f
+#define LINE_TEXT 1.5f
+#define PROMPT_TEXT 1.25f
+
 float pause_menu_text_scale = 1;
 
 enum { A_NONE, A_BACK, A_RESUME, A_HELP, A_INFO, A_MAP, A_EXIT, A_ACHIEVEMENTS, A_NO, A_YES, A_HOWTO, A_CONTROLS,
        A_SETTINGS };
-typedef struct { const char *text; int act; } Line;   // act A_NONE: not selectable
+typedef struct { const char *key, *text; int act; } Line;   // the text's key (strtab.h) and the English one;
+                                                            // act A_NONE: not selectable
+
+static const char *say(const Line *l) { return l->key ? strtab_say(l->key, l->text) : l->text; }
 
 static int page_lines(const PauseMenu *pm, const char **title, const Line **lines) {
-    static const Line main_lines[] = {{"Resume Game", A_RESUME}, {"Help & Options", A_HELP}, {"Information", A_INFO},
-                                      {"Exit To Map", A_MAP},    {"Exit to Main Menu", A_EXIT}};
-    static const Line map_main_lines[] = {{"Resume Game", A_RESUME}, {"Help & Options", A_HELP},
-                                          {"Information", A_INFO}, {"Exit to Main Menu", A_EXIT}};
-    static const Line info_lines[] = {{"Achievements", A_ACHIEVEMENTS}};
-    // page 3 of the original: the question, No, Yes, and the warning
-    static const Line map_lines[] = {{"Are You Sure?", 0}, {"", 0}, {"No", A_NO}, {"Yes", A_YES},
-                                     {"", 0}, {"You will lose any", 0}, {"unsaved progress", 0}};
-    static const Line exit_lines[] = {{"Are you sure you wish", 0}, {"to exit this game?", 0}, {"No", A_NO},
-                                      {"Yes", A_YES}, {"", 0}, {"You will lose any", 0}, {"unsaved progress", 0}};
-    // Help & Options: the executable's list (its Credits line is left out for now)
-    static Line help_lines[3] = {{"How to Play", A_HOWTO}, {"Controls", A_CONTROLS}, {"Settings", A_SETTINGS}};
-    static const char *help_keys[3] = {"help.title.howto", "help.title.controls", "help.title.settings"};
+    static const Line resume = {"pause.resume", "Resume Game", A_RESUME}, help = {"pause.help", "Help & Options", A_HELP},
+                      info = {"pause.info", "Information", A_INFO}, map = {"pause.map", "Exit To Map", A_MAP},
+                      leave = {"pause.exit", "Exit to Main Menu", A_EXIT}, no = {"pause.no", "No", A_NO},
+                      yes = {"pause.yes", "Yes", A_YES}, lose1 = {"pause.lose1", "You will lose any", 0},
+                      lose2 = {"pause.lose2", "unsaved progress", 0}, paused = {"pause.title", "Paused", 0}, empty = {NULL, "", 0};
+    static Line shown[7];   // the page asked for last
+    int n = 0;
     *title = NULL;
-    *lines = NULL;
-    if (pm->page == PG_HELP) {
-        for (int i = 0; i < 3; i++) {
-            const char *w = strtab_get(help_keys[i]);
-            if (w) help_lines[i].text = w;
-        }
-        *title = "Help & Options";
-        *lines = help_lines;
-        return 3;
+    *lines = shown;
+    if (pm->page == PG_HELP) {   // the executable's list (its Credits line is left out for now)
+        *title = say(&help);
+        shown[n++] = (Line){"help.title.howto", "How to Play", A_HOWTO};
+        shown[n++] = (Line){"help.title.controls", "Controls", A_CONTROLS};
+        shown[n++] = (Line){"help.title.settings", "Settings", A_SETTINGS};
+    } else if (pm->page == PG_MAIN) {
+        *title = say(&paused);
+        shown[n++] = resume;
+        shown[n++] = help;
+        shown[n++] = info;
+        if (!pm->on_map) shown[n++] = map;
+        shown[n++] = leave;
+    } else if (pm->page == PG_INFO) {
+        *title = say(&info);
+        shown[n++] = (Line){"help.title.achievements", "Achievements", A_ACHIEVEMENTS};
+    } else if (pm->page == PG_CONFIRM) {
+        // page 3 of the original: the question, No, Yes, and the warning
+        shown[n++] = pm->confirm ? (Line){"pause.quit1", "Are you sure you wish", 0} : (Line){"pause.sure", "Are You Sure?", 0};
+        shown[n++] = pm->confirm ? (Line){"pause.quit2", "to exit this game?", 0} : empty;
+        shown[n++] = no;
+        shown[n++] = yes;
+        shown[n++] = empty;
+        shown[n++] = lose1;
+        shown[n++] = lose2;
     }
-    if (pm->page == PG_MAIN && pm->on_map) { *title = "Paused"; *lines = map_main_lines; return 4; }
-    if (pm->page == PG_MAIN) { *title = "Paused"; *lines = main_lines; return 5; }
-    if (pm->page == PG_INFO) { *title = "Information"; *lines = info_lines; return 1; }
-    if (pm->page == PG_CONFIRM) { *lines = pm->confirm ? exit_lines : map_lines; return 7; }
-    return 0;
+    return n;
 }
 
 static void go(PauseMenu *pm, int page, int sel) {
@@ -163,13 +178,13 @@ int pause_menu_update(PauseMenu *pm, unsigned pressed, float dt, int *sound) {
     return PM_OPEN;
 }
 
-// a line of the game font: a black copy one pixel left and down, then the line in rgb
+// a line of the game font, y its middle: a black copy two pixels right and down, then the line in rgb
 static void text(DrawList *out, float k, const char *s, float x, float y, float scale, int align, uint32_t rgb,
                  float alpha) {
     Mat m = {k, 0, 0, k, 0, 0};
     CXform shadow = {{0, 0, 0, alpha}, {0, 0, 0, 0}};
     CXform cx = {{(rgb >> 16 & 255) / 255.0f, (rgb >> 8 & 255) / 255.0f, (rgb & 255) / 255.0f, alpha}, {0, 0, 0, 0}};
-    as_render_host_text(s, roundf(x) - 1, roundf(y) + 1, scale, scale, align, m, shadow, out);
+    as_render_host_text(s, roundf(x) + 2, roundf(y) + 2, scale, scale, align, m, shadow, out);
     as_render_host_text(s, roundf(x), roundf(y), scale, scale, align, m, cx, out);
 }
 
@@ -218,16 +233,15 @@ static void prompt(DrawList *out, Movie *mv, float k, int right, const char *lab
             if (cid[i] >= 0) clip_size(mv, cid[i], size[i]);
         }
     }
-    float ts = pause_menu_text_scale;   // bigger, they grow up and to the right from the bottom
-    float x0 = STAGE_W * 0.1428571492433548f + (right ? STAGE_W * 0.5f : 0), y0 = 425 - size[right][1] * (ts - 1);
+    // (a button's own origin is its middle)
+    const float ts = PROMPT_TEXT * pause_menu_text_scale, y = 446 - 10 * (pause_menu_text_scale - 1);
+    const float x = STAGE_W * (right ? 0.64f : 0.14f);
     if (cid[right] >= 0) {
-        Mat m = {ts * k / 20, 0, 0, ts * k / 20, x0 * k, y0 * k};
+        Mat m = {ts * k / 20, 0, 0, ts * k / 20, x * k, y * k};
         CXform cx = {{1, 1, 1, alpha}, {0, 0, 0, 0}};
         render_char(mv, cid[right], m, cx, 0, out);
     }
-    float th = as_render_host_line_height() * 0.7f * ts + 1;
-    text(out, k, label, size[right][0] * 0.5f * ts + x0 + 5 * ts, size[right][1] * 0.5f * ts + y0 - th * 0.5f, 0.7f * ts, 1,
-         0xaaaaaa, alpha);
+    text(out, k, label, x + size[right][0] * 0.5f * ts + 8, y, ts, 1, 0xffffff, alpha);
 }
 
 void pause_menu_build(const PauseMenu *pm, Movie *mv, float k, DrawList *out) {
@@ -244,29 +258,28 @@ void pause_menu_build(const PauseMenu *pm, Movie *mv, float k, DrawList *out) {
     if (!n) return;
     float a = pm->alpha;
     float ts = pause_menu_text_scale;
-    if (title) text(out, k, title, STAGE_W / 2, 70 + 10 * (ts - 1), 1.25f * ts, 2, 0xdddddd, a);
-    int rows = n + (title != NULL);
-    // bigger words: the lines further apart and their middle a little higher, clear of the prompts
-    float gap = 30.0f * ts, mid = STAGE_H / 2 + 60 - 60 * (ts - 1);
+    if (title) text(out, k, title, STAGE_W / 2, 52, TITLE_TEXT * ts, 2, 0xffffff, a);
+    // evenly in the middle between the title and the prompts
+    const float top = title ? 88 : 30, bottom = 418, gap = fminf((bottom - top) / n, 52 * ts);
     for (int i = 0; i < n; i++) {
-        float y = gap * (i + (title != NULL)) + mid - rows * gap / 2;
-        uint32_t c = lines[i].act ? 0x777777 : 0xaaaaaa;
+        float y = (top + bottom) / 2 + (i - (n - 1) / 2.0f) * gap;
+        uint32_t c = lines[i].act ? 0xe0e0e0 : 0xffffff;
         if (i == pm->sel) {
             if (pm->flash > 0) {
-                c = pm->flash_on ? 0xffff00 : 0x777777;
+                c = pm->flash_on ? 0xffff00 : 0xe0e0e0;
             } else {
                 int v = (int)(sinf(pm->time * 10) * 34 + 221) & 255;
                 c = (uint32_t)v << 16 | (uint32_t)v << 8;
             }
         }
-        text(out, k, lines[i].text, STAGE_W / 2, y, 0.8421052694320679f * ts, 2, c, a);
+        text(out, k, say(&lines[i]), STAGE_W / 2, y, LINE_TEXT * ts, 2, c, a);
     }
-    prompt(out, mv, k, 0, "Select", a);
-    prompt(out, mv, k, 1, "Back", a);
+    prompt(out, mv, k, 0, strtab_say("help.select", "Select"), a);
+    prompt(out, mv, k, 1, strtab_say("help.back", "Back"), a);
 }
 
 void pause_menu_saving(float k, float alpha, DrawList *out) {
     const char *w = strtab_number(596);
-    text(out, k, w ? w : "Saving...", STAGE_W / 2, STAGE_H - 24 * pause_menu_text_scale, 0.7f * pause_menu_text_scale, 2,
+    text(out, k, w ? w : "Saving...", STAGE_W / 2, STAGE_H - 26 * pause_menu_text_scale, PROMPT_TEXT * pause_menu_text_scale, 2,
          0xffffff, alpha);
 }
