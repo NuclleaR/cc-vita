@@ -2793,8 +2793,8 @@ new_game:   // the title again after Exit to Main Menu
             vita2d_draw_rectangle(0, 0, SCREEN_W, 64, RGBA8(0, 0, 0, 150));
             vita2d_pgf_draw_textf(g_font, 12, 24, ink, 0.8f,
                                   "%.0f/30 fps   script %.1f ms   build %.1f ms   %d tris  %d draws  cpu-coloured %d   heap %u objs",
-                                  fps, shown_tick, shown_build, render_stats.triangles, render_stats.draws,
-                                  render_stats.cx_tris, (unsigned)vm->heap_count);
+                                  fps, shown_tick, shown_build, vb.stats.triangles, vb.stats.draws,
+                                  vb.stats.cx_tris, (unsigned)vm->heap_count);
             vita2d_pgf_draw_textf(g_font, 12, 50, ink, 0.8f, "%d files, %.1f MB GPU, heap %.1f of %d MB   %s",
                                   g_nmovies, g_gpu_bytes / 1048576.0, mallinfo().uordblks / 1048576.0,
                                   _newlib_heap_size_user >> 20, g_last_error);
@@ -2814,8 +2814,8 @@ new_game:   // the title again after Exit to Main Menu
                      "%d draws %d cpu-coloured%s",
                      (unsigned)vm->tick, (now - last_shown) / 1000.0f, hitch_script, hitch_ticks, vm->ops - hitch_ops,
                      hitch_gc, hitch_build,
-                     (swap_t0 - draw_t0) / 1000.0f, (now - swap_t0) / 1000.0f, render_stats.triangles,
-                     render_stats.draws, render_stats.cx_tris, hitch_what);
+                     (swap_t0 - draw_t0) / 1000.0f, (now - swap_t0) / 1000.0f, vb.stats.triangles,
+                     vb.stats.draws, vb.stats.cx_tris, hitch_what);
         if (ticked && !pause.open && last_shown && now - last_shown > 50000 && audio_sfx_pending())
             log_line("  (%d sounds loading)", audio_sfx_pending());
         if (pause.open) last_shown = 0;

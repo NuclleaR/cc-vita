@@ -58,6 +58,17 @@ typedef struct {
 void recolour_cache_init(RecolourCache *rc, void *mem, size_t bytes);
 void recolour_cache_free(RecolourCache *rc);   // frees the table, not mem
 
+// What is in a list, for the log and the overlay. Each list has its own: texts are drawn from
+// lists made after the game's.
+typedef struct {
+    int triangles;
+    int draws;                 // items
+    int masks;
+    int culled;                // shapes skipped as off-screen
+    int cx_tris;               // triangles recoloured on the CPU this frame (cache misses)
+    int cached_tris;           // triangles drawn from the recolour cache
+} RenderStats;
+
 typedef struct {
     DrawItem *items;
     int n, cap;
@@ -82,17 +93,8 @@ typedef struct {
     // (screen x0, y0, x1, y1); heat_at is -1 if there's none this frame
     int heat_at, heat_end;
     float heat[4];
+    RenderStats stats;         // since render_begin
 } DrawList;
-
-typedef struct {
-    int shapes_tessellated;
-    int triangles;
-    int draws;                 // items
-    int masks;
-    int culled;                // shapes skipped as off-screen
-    int cx_tris;               // triangles recoloured on the CPU this frame (cache misses)
-    int cached_tris;           // triangles drawn from the recolour cache
-} RenderStats;
 
 void render_begin(DrawList *out);
 void render_display_list(Movie *m, const Frame *f, Mat mtx, CXform cx, int tick, DrawList *out);
@@ -131,6 +133,6 @@ void render_relocate(Movie *m, void *old, size_t size, void *new_block);
 Vertex render_item_vertex(const DrawList *dl, const DrawItem *it, int i);   // bitmap items: colour = tint
 void render_item_uv(const DrawItem *it, int i, float uv[2]);                // bitmap items only
 
-extern RenderStats render_stats;
+extern int render_shapes_tessellated;   // since the start
 
 #endif

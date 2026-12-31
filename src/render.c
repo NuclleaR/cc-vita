@@ -6,7 +6,7 @@
 
 #include "tesselator.h"
 
-RenderStats render_stats;
+int render_shapes_tessellated;
 
 // ---- tessellation (once per shape, cached) ---------------------------------------
 
@@ -237,7 +237,7 @@ static void tessellate_shape(Shape *s, CutFile *cut) {
         grow_bounds(bb, corners, 2);
     }
     s->tessellated = 1;
-    render_stats.shapes_tessellated++;
+    render_shapes_tessellated++;
 }
 
 // Every shape of a movie, font glyphs included: calls fn(shape, ctx).
@@ -402,7 +402,7 @@ void render_begin(DrawList *out) {
     out->nmask = 0;
     out->heat_at = -1;
     set_cmd(out, 0, STENCIL_KEEP);
-    memset(&render_stats.triangles, 0, sizeof render_stats - sizeof render_stats.shapes_tessellated);
+    out->stats = (RenderStats){0};
 }
 
 static void add_item(DrawList *dl, const DrawItem *it) {
@@ -412,8 +412,8 @@ static void add_item(DrawList *dl, const DrawItem *it) {
     }
     dl->items[dl->n++] = *it;
     dl->cmd[dl->ncmd - 1].count++;
-    render_stats.draws++;
-    render_stats.triangles += it->mesh->nverts / 3;
+    dl->stats.draws++;
+    dl->stats.triangles += it->mesh->nverts / 3;
 }
 
 static uint32_t *reserve_cv(DrawList *dl, int n) {
@@ -494,7 +494,8 @@ static uint32_t cache_hash(const Mesh *mesh, const CXform *cx) {
 }
 
 // The cached recolour of mesh under cx, made on first use; NULL if the cache is full.
-static const uint32_t *cache_get(RecolourCache *rc, const Mesh *mesh, const CXform *cx) {
+static const uint32_t *cache_get(DrawList *out, const Mesh *mesh, const CXform *cx) {
+    RecolourCache *rc = out->cache;
     if (!rc || !rc->table) return NULL;
     uint32_t i = cache_hash(mesh, cx) & (rc->table_size - 1);
     for (;;) {
@@ -512,7 +513,7 @@ static const uint32_t *cache_get(RecolourCache *rc, const Mesh *mesh, const CXfo
     rc->used += mesh->nverts;
     rc->entries++;
     recolour(mesh, cx, e->v);
-    render_stats.cx_tris += mesh->nverts / 3;
+    out->stats.cx_tris += mesh->nverts / 3;
     return e->v;
 }
 
@@ -557,7 +558,7 @@ static void emit_shape(Shape *s, Mat m, CXform cx, DrawList *out) {
     int n = mesh->nverts;
     if (!n && !s->nbfills) return;
     if (out->view[2] > out->view[0] && offscreen(mesh->bounds, m, out->view)) {
-        render_stats.culled++;
+        out->stats.culled++;
         return;
     }
     if (!n) { emit_bitmaps(s, m, cx, out); return; }
@@ -567,15 +568,15 @@ static void emit_shape(Shape *s, Mat m, CXform cx, DrawList *out) {
     // masks: all-zero colour transform, alpha 0, so only the stencil changes
     if (out->masking) memset(&cx, 0, sizeof cx);
     if (recoloured) {
-        it.col = cache_get(out->cache, mesh, &cx);
+        it.col = cache_get(out, mesh, &cx);
         if (it.col) {
-            render_stats.cached_tris += n / 3;
+            out->stats.cached_tris += n / 3;
         } else {
             uint32_t *c = reserve_cv(out, n);
             recolour(mesh, &cx, c);
             it.cv = out->ncv;
             out->ncv += n;
-            render_stats.cx_tris += n / 3;
+            out->stats.cx_tris += n / 3;
         }
     }
     add_item(out, &it);
@@ -624,7 +625,7 @@ static void render_range(Movie *mv, const Frame *f, int *i, int max_depth, Mat m
                 }
             }
             set_cmd(out, lvl, STENCIL_KEEP);
-            render_stats.masks++;
+            out->stats.masks++;
             continue;
         }
         if (out->masking || p->cx.mul[3] > 0 || p->cx.add[3] > 0)
@@ -680,7 +681,7 @@ void render_mask_pop(DrawList *out) {
     }
     out->level--;
     set_cmd(out, out->level, STENCIL_KEEP);
-    render_stats.masks++;
+    out->stats.masks++;
 }
 
 static void emit_char(Movie *mv, int cid, Mat m, CXform cx, int tick, DrawList *out) {

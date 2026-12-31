@@ -150,7 +150,7 @@ static void rasterise(const DrawList *vb) {
         if (stencil[i]) { fprintf(stderr, "stencil not restored at pixel %d\n", i); break; }
 }
 
-static void write_frame(const char *prefix, int t) {
+static void write_frame(const char *prefix, int t, const RenderStats *drawn) {
     char fn[512];
     snprintf(fn, sizeof fn, "%s_%03d.ppm", prefix, t);
     FILE *f = fopen(fn, "wb");
@@ -158,8 +158,7 @@ static void write_frame(const char *prefix, int t) {
     fwrite(px, 1, (size_t)W * H * 3, f);
     fclose(f);
     printf("frame %d: %d triangles in %d draws, %d masks, %d shapes culled, %d tris recoloured on CPU, %d from cache\n",
-           t, render_stats.triangles, render_stats.draws, render_stats.masks, render_stats.culled, render_stats.cx_tris,
-           render_stats.cached_tris);
+           t, drawn->triangles, drawn->draws, drawn->masks, drawn->culled, drawn->cx_tris, drawn->cached_tris);
 }
 
 // Every frame of one clip in a grid (to see which frame is which character part).
@@ -183,7 +182,7 @@ static int sprite_mode(int argc, char **argv) {
         render_display_list(m, &s->frames[f], mt, CX_IDENTITY, 0, &vb);
         rasterise(&vb);
     }
-    write_frame(argv[4], 0);
+    write_frame(argv[4], 0, &vb.stats);
     printf("%d frames\n", s->nframes);
     return 0;
 }
@@ -262,7 +261,7 @@ static int clips_mode(int argc, char **argv) {
         rasterise(&vb);
         printf("%d: %.0f x %.0f twips\n", cid, w, h);
     }
-    write_frame(argv[4], 0);
+    write_frame(argv[4], 0, &vb.stats);
     return 0;
 }
 
@@ -948,7 +947,7 @@ static int as_mode(int argc, char **argv) {
                     rasterise(&svb);
                 }
             }
-            write_frame(argv[4], shot++);
+            write_frame(argv[4], shot++, &vb.stats);
             printf("tick %d: %.1f ms, %lld actions, heap %zu objects, root frame %d\n", f, ms, vm->ops - ops0,
                    vm->heap_count, vm->root->frame + 1);
         }
@@ -1073,7 +1072,7 @@ static int pause_mode(int argc, char **argv) {
         pause_menu_build(&pm, m, W / 848.0f, &vb);
         rasterise(&vb);
         printf("%zu: %s (page %d, line %d)\n", i, steps[i].what, pm.page, pm.sel);
-        write_frame(argv[3], (int)i);
+        write_frame(argv[3], (int)i, &vb.stats);
     }
     return 0;
 }
@@ -1118,7 +1117,7 @@ static int help_mode(int argc, char **argv) {
         pause_menu_build(&pm, m, W / 848.0f, &vb);
         rasterise(&vb);
         printf("%d: Help & Options list\n", shot);
-        write_frame(argv[3], shot++);
+        write_frame(argv[3], shot++, &vb.stats);
     }
     for (int book = 0; book < 4; book++) {
         HelpBook hb;
@@ -1147,7 +1146,7 @@ static int help_mode(int argc, char **argv) {
             help_book_build(&hb, m, W / 848.0f, &vb);
             rasterise(&vb);
             printf("%d: book %d page %d%s\n", shot, book, hb.page, cc_bind_is_default() ? "" : " (buttons moved)");
-            write_frame(argv[3], shot++);
+            write_frame(argv[3], shot++, &vb.stats);
             if (book == HB_ACHIEVEMENTS && !pg) help_book_update(&hb, HB_NEXT, 1 / 60.0f, &sound);
             if (book == HB_HOWTO && pg + 1 < pages) {   // a picture mid-turn on the first turn
                 help_book_update(&hb, HB_NEXT, 1 / 60.0f, &sound);
@@ -1161,7 +1160,7 @@ static int help_mode(int argc, char **argv) {
                     help_book_build(&hb, m, W / 848.0f, &vb);
                     rasterise(&vb);
                     printf("%d: turning\n", shot);
-                    write_frame(argv[3], shot++);
+                    write_frame(argv[3], shot++, &vb.stats);
                 }
             }
         }
@@ -1216,7 +1215,7 @@ static int help_mode(int argc, char **argv) {
             help_book_build_page(&pages[i], m, W / 848.0f, &vb);
             rasterise(&vb);
             printf("%d: lobby page %d\n", shot, i);
-            write_frame(argv[3], shot++);
+            write_frame(argv[3], shot++, &vb.stats);
         }
     }
     return 0;
@@ -1239,7 +1238,7 @@ int main(int argc, char **argv) {
     printf("loaded in %.2fs, truncated=%d\n", (double)(clock() - t0) / CLOCKS_PER_SEC, m->truncated);
     t0 = clock();
     render_tessellate_all(m);
-    printf("tessellated %d shapes in %.2fs\n", render_stats.shapes_tessellated, (double)(clock() - t0) / CLOCKS_PER_SEC);
+    printf("tessellated %d shapes in %.2fs\n", render_shapes_tessellated, (double)(clock() - t0) / CLOCKS_PER_SEC);
     int fi = sprite_find_label(&m->root, argv[2]);
     if (fi < 0) { fprintf(stderr, "no label %s\n", argv[2]); return 1; }
     DrawList vb = {0};
@@ -1250,7 +1249,7 @@ int main(int argc, char **argv) {
         Mat root = {2.0f / 20, 0, 0, 2.0f / 20, W / 2.0f, H * 0.8f};
         render_display_list(m, &m->root.frames[fi], root, CX_IDENTITY, t, &vb);
         rasterise(&vb);
-        write_frame(argv[3], t);
+        write_frame(argv[3], t, &vb.stats);
     }
     swf_free(m);
     return 0;

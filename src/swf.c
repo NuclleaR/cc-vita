@@ -570,6 +570,36 @@ static void set_picture(Shape *s, Bitmap *bm) {
     memcpy(bf->mesh.bounds, s->box, sizeof s->box);
 }
 
+// The DefineBits pictures that shapes are filled with; the others stay in the file. The 2026 build
+// has its pictures in tag 148 and kept the old ones, which nothing draws: 32 MB of them in
+// sky2.swf, most of its 2 s of loading on the Vita, in video memory the meshes could have had.
+static void read_bitmaps(Movie *m, const uint8_t *d, size_t start, size_t len) {
+    uint8_t *wanted = calloc(65536, 1);
+    int left = 0;
+    for (int i = 0; wanted && i < 65536; i++) {
+        if (m->chars[i].type != CHAR_SHAPE) continue;
+        const Shape *s = m->chars[i].ptr;
+        for (int k = 0; k < s->nfills; k++) {
+            const FillStyle *f = &s->fills[k].style;
+            if (f->type != FILL_BITMAP || m->chars[f->bitmap_id].type != CHAR_BITMAP || wanted[f->bitmap_id]) continue;
+            wanted[f->bitmap_id] = 1;
+            left++;
+        }
+    }
+    TagIter it = {d, start, len};
+    int code;
+    size_t body, l;
+    while (left && next_tag(&it, &code, &body, &l)) {
+        if ((code != 20 && code != 36) || l < 2) continue;
+        const int id = d[body] | (d[body + 1] << 8);
+        if (!wanted[id]) continue;
+        wanted[id] = 0;
+        left--;
+        m->chars[id].ptr = parse_lossless(d, body, l, code);
+    }
+    free(wanted);
+}
+
 static void resolve_fills(Movie *m, Shape *s) {
     for (int i = 0; i < s->nfills; i++) {
         FillStyle *f = &s->fills[i].style;
@@ -926,12 +956,10 @@ Movie *swf_load(const char *path, char *err, int errlen) {
             if (!t->text) t->text = strdup("");
             m->chars[t->id].type = CHAR_EDITTEXT;
             m->chars[t->id].ptr = t;
-        } else if (code == 20 || code == 36) {   // DefineBitsLossless / Lossless2
-            Bitmap *bm = parse_lossless(d, body, l, code);
-            if (bm) {
-                m->chars[bm->id].type = CHAR_BITMAP;
-                m->chars[bm->id].ptr = bm;
-            }
+        } else if ((code == 20 || code == 36) && l >= 2) {   // DefineBitsLossless / Lossless2
+            const int id = d[body] | (d[body + 1] << 8);
+            m->chars[id].type = CHAR_BITMAP;
+            m->chars[id].ptr = NULL;   // read_bitmaps reads it, if a shape is filled with it
         } else if (code == 48 || code == 75) {   // DefineFont2 / DefineFont3
             Font *f = parse_font(d, len, body, body + l, code);
             m->chars[f->id].type = CHAR_FONT;
@@ -952,6 +980,7 @@ Movie *swf_load(const char *path, char *err, int errlen) {
         }
     }
     parse_timeline(m, d, len, start, len, &m->root);
+    read_bitmaps(m, d, start, len);
     for (int i = 0; i < 65536; i++)
         if (m->chars[i].type == CHAR_SHAPE) resolve_fills(m, m->chars[i].ptr);
     m->data = d;   // kept: the scripts run straight from the file
@@ -968,6 +997,7 @@ static void free_sprite(Sprite *s) {
 }
 
 static void free_bitmap(Bitmap *bm) {
+    if (!bm) return;   // never read: nothing draws it
     if (swf_bitmap_gone) swf_bitmap_gone(bm);
     free(bm->rgba);
     free(bm);

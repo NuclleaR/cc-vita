@@ -538,3 +538,15 @@ GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own fi
   words and that they stay on the page, in both languages; test_translation.py; test_draw_letters.py).
 - hosttest: CC_LANGUAGE=uk (run from the repository), CC_LETTERS=letters.bin (tests/run.sh makes
   build/host/letters.bin), CC_STRINGS takes several files with commas between.
+
+## Pictures nothing draws, and the log's drawing numbers (2026-12-31)
+- The first log of the 2026 build from a real Vita said "a picture of 2048x2048 found no room: not
+  drawn" on level 9. Nobody missed it: the 2026 files draw their pictures from tag 148 and still
+  have the old DefineBits ones, which no shape is filled with (82 MB in all files; sky2 32, sky5
+  22, sky1 and sky3 8, sky6 6). swf.c read_bitmaps reads only those a shape is filled with.
+- Each DrawList has its own numbers (DrawList.stats). They were one global that every render_begin
+  cleared, so since the FPS counter the log's slow frames said "90 tris 45 draws", the counter's.
+- Halving big pictures that are drawn small, which helped the 3DS, is not for the Vita: on
+  960x544 none of the 60 levels draws a picture at more than 1.77 of its points to a pixel.
+- That log, 36 minutes: level 11 is below 30 fps (2017 of the 2487 slow frames), its time goes to
+  the swap, so to the GPU. Why can't be read from it: its numbers are the counter's.

@@ -8,6 +8,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <zlib.h>
+
 #include "../src/swf.h"
 
 typedef struct {
@@ -70,6 +72,51 @@ static inline void put_box(Bytes *out, int id, const int box[4]) {
     put32(&b, box[1]); put32(&b, box[3]);
     for (int i = 0; i < 200; i++) put8(&b, 0x55);
     put_tag(out, 148, b);
+}
+
+typedef struct { Bytes *to; unsigned byte; int n; } BitsOut;
+static inline void bits(BitsOut *b, unsigned v, int n) {
+    while (n--) {
+        b->byte = b->byte << 1 | (v >> n & 1);
+        if (++b->n == 8) { put8(b->to, b->byte); b->byte = b->n = 0; }
+    }
+}
+
+// DefineBitsLossless: a picture of w x h points, all of this shade of grey.
+static inline void put_bitmap(Bytes *out, int id, int w, int h, int grey) {
+    uLong n = (uLong)w * h * 4;
+    uLongf packed = compressBound(n);
+    uint8_t *points = malloc(n), *z = malloc(packed);
+    memset(points, grey, n);
+    compress(z, &packed, points, n);
+    Bytes b = {0};
+    put16(&b, id);
+    put8(&b, 5);   // 32 bits a point
+    put16(&b, w); put16(&b, h);
+    put_bytes(&b, z, packed);
+    free(points);
+    free(z);
+    put_tag(out, 20, b);
+}
+
+// DefineShape: a square of 8 x 8 twips filled with a picture, a point to a twip.
+static inline void put_filled_square(Bytes *out, int id, int bitmap) {
+    Bytes t = {0};
+    put16(&t, id);
+    put8(&t, 0);                                                  // an empty box
+    put8(&t, 1); put8(&t, 0x41); put16(&t, bitmap); put8(&t, 0);  // one fill, its matrix does nothing
+    put8(&t, 0);                                                  // no lines
+    BitsOut b = {&t, 0, 0};
+    bits(&b, 1, 4); bits(&b, 0, 4);
+    bits(&b, 0, 1); bits(&b, 4, 5); bits(&b, 1, 1);               // fill 1 from here on
+    static const int step[4][2] = {{8, 0}, {0, 8}, {-8, 0}, {0, -8}};
+    for (int i = 0; i < 4; i++) {
+        bits(&b, 3, 2); bits(&b, 3, 4); bits(&b, 1, 1);           // a line, 5 bits each way
+        bits(&b, (unsigned)step[i][0] & 31, 5); bits(&b, (unsigned)step[i][1] & 31, 5);
+    }
+    bits(&b, 0, 6);
+    while (b.n) bits(&b, 0, 1);
+    put_tag(out, 2, t);
 }
 
 // PlaceObject2: a character, its instance name (or NULL), the depth it masks up to (or 0).

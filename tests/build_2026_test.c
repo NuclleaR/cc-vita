@@ -168,6 +168,58 @@ static void textures(void) {
     swf_bitmap_loaded = swf_bitmap_gone = NULL;
 }
 
+// The 2026 build draws its pictures from tag 148 and still has the old ones in its files, with
+// no shape that is filled with them: sky2.swf 32 MB, for which the Vita had no room.
+static long g_points;
+static void count_points(Bitmap *b) { g_points += (long)b->w * b->h; }
+
+static void pictures_nothing_draws(void) {
+    swf_bitmap_loaded = take;
+    swf_bitmap_gone = gone;
+    g_taken = g_gone = 0;
+    Bytes t = {0};
+    put_bitmap(&t, 1, 8, 8, 50);      // in no shape
+    put_bitmap(&t, 2, 8, 8, 60);
+    put_filled_square(&t, 3, 2);
+    put_filled_square(&t, 4, 2);
+    put_filled_square(&t, 5, 6);      // (its picture comes after it)
+    put_bitmap(&t, 6, 4, 4, 70);
+    put_filled_square(&t, 7, 9);      // there is no such picture
+    for (int i = 0; i < 4; i++) put_place(&t, 1 + i, (const int[]){3, 4, 5, 7}[i], NULL, 0);
+    show_frame(&t);
+    Movie *m = load_movie(t);
+    if (!m) { check("the movie of the old pictures", 0); return; }
+    check("a picture that no shape is filled with is not read", g_taken == 2);
+    DrawList dl = draw(m);
+    int right = dl.n == 4 && !dl.items[3].bf;   // (the last in a plain colour, as before)
+    for (int i = 0; right && i < 3; i++) right = dl.items[i].bf && dl.items[i].bf->bitmap->id == (i < 2 ? 2 : 6);
+    check("the others are drawn, each where it was", right);
+    swf_free(m);
+    check("and only they are let go", g_gone == 2);
+    swf_bitmap_loaded = swf_bitmap_gone = NULL;
+}
+
+// ---- what a list of things to draw says of itself ----
+
+// The frames-a-second counter is a list of its own, made after the game's: the log's slow frames
+// said "90 tris 45 draws", the counter's, whatever the game had drawn.
+static void each_list_counts_its_own(void) {
+    Bytes t = {0};
+    put_picture(&t, 3, BOX, OPAQUE);
+    for (int i = 0; i < 5; i++) put_place(&t, 1 + i, 3, NULL, 0);
+    show_frame(&t);
+    Movie *m = load_movie(t);
+    DrawList game = draw(m);
+    DrawList counter = {0};
+    render_begin(&counter);
+    render_char(m, 3, ONE, PLAIN, 0, &counter);
+    check("the game's list still has its own numbers when another is made", game.stats.draws == 5 && game.stats.triangles == 10);
+    check("and the other has its own", counter.stats.draws == 1 && counter.stats.triangles == 2);
+    render_begin(&game);
+    check("a list that starts again counts from nothing", game.stats.draws == 0 && counter.stats.draws == 1);
+    swf_free(m);
+}
+
 // ---- scripts ----
 
 static Movie *no_files(AsVm *vm, const char *url) { (void)vm; (void)url; return NULL; }
@@ -249,6 +301,19 @@ static void the_games_own(const char *folder) {
         check(what, b && b->w == known[i].w && b->h == known[i].h);
         swf_free(m);
     }
+    // the skies' own pictures and nothing more, in MB of texture
+    static const struct { const char *file; double mb; } skies[] = {{"sky1", 4}, {"sky2", 4}, {"sky5", 3}};
+    for (size_t i = 0; i < sizeof skies / sizeof *skies; i++) {
+        char path[1024], err[256], what[200];
+        snprintf(path, sizeof path, "%s/game/%s.swf", folder, skies[i].file);
+        g_points = 0;
+        swf_bitmap_loaded = count_points;
+        swf_free(swf_load(path, err, sizeof err));
+        swf_bitmap_loaded = NULL;
+        const double mb = g_points * 4 / 1048576.0;
+        snprintf(what, sizeof what, "%s.swf takes %.1f MB of texture, at most %.0f", skies[i].file, mb, skies[i].mb);
+        check(what, mb > 0 && mb <= skies[i].mb);
+    }
 }
 
 int main(int argc, char **argv) {
@@ -258,6 +323,8 @@ int main(int argc, char **argv) {
     as_a_mask();
     coloured();
     textures();
+    pictures_nothing_draws();
+    each_list_counts_its_own();
     scripts();
     if (argc > 1) the_games_own(argv[1]);
     if (g_failed) printf("%d failed\n", g_failed);
