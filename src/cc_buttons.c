@@ -4,6 +4,7 @@
 // trigger shapes with dark "LT"/"RT"). Here the letter fill is swapped for a
 // PlayStation symbol and the ball recoloured, so prompts keep the game's look.
 #include "cc_buttons.h"
+#include "cc_host.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -598,6 +599,37 @@ int cc_buttons_playstation(Movie *m, int style) {
     if (l && !l->tessellated) { make_trigger(l, 'L'); done++; }
     if (r && !r->tessellated) { make_trigger(r, 'R'); done++; }
     return done;
+}
+
+static int exported(const Movie *m, const char *name) {
+    for (int c = 0; c < 65536; c++)
+        if (m->chars[c].export && !strcmp(m->names[m->chars[c].export], name)) return c;
+    return -1;
+}
+
+void cc_buttons_menu_roles(Movie *m) {
+    // both are a sprite with a text field beside the button: "pressstart" to join, "txt1" (its
+    // word, Back) for the way out
+    int a = exported(m, "Abutton"), b = exported(m, "Bbutton");
+    if (a < 0 || b < 0) return;
+    int accept = cc_circle_accepts ? b : a, back = cc_circle_accepts ? a : b;
+    for (int c = 0; c < 65536; c++) {
+        if (m->chars[c].type != CHAR_SPRITE) continue;
+        const Sprite *s = m->chars[c].ptr;
+        for (int f = 0; f < s->nframes; f++) {
+            int to = -1;
+            for (int i = 0; i < s->frames[f].count; i++) {
+                const Place *p = &s->frames[f].places[i];
+                if (m->chars[p->cid].type != CHAR_EDITTEXT || !p->name) continue;
+                if (!strcmp(m->names[p->name], "pressstart")) to = accept;
+                else if (!strcmp(m->names[p->name], "txt1")) to = back;
+            }
+            for (int i = 0; to >= 0 && i < s->frames[f].count; i++) {
+                Place *p = &s->frames[f].places[i];
+                if (p->cid == a || p->cid == b) p->cid = (uint16_t)to;
+            }
+        }
+    }
 }
 
 // ---- a PS Vita for the Help & Options controls page ------------------------------------

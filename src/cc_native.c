@@ -356,12 +356,13 @@ static AsVal native_get_default_weapon(AsVm *vm, AsVal this_, int argc, AsVal *a
 // executable answers every code the files use. 1-6 are the game's buttons in that order;
 // the others are actions: 16 accept/continue (A), 17 back (B), 18 invite (Y), 19 select (X),
 // 22 the map's "Return Home" (light attack, X) and 23 its "Stats" (heavy attack, Y).
-// The game's buttons are actions, so they show the button the player has put them on (cc_bind).
-static int button_frame(int code) {
+// The game's buttons are actions, so they show the button the player has put them on (cc_bind);
+// accept and back show the console's own (cc_circle_accepts).
+int cc_button_frame(int code) {
     switch (code) {
     case 1: case 2: case 3: case 4: case 5: case 6: return cc_bind[code - 1] + 1;
-    case 16: return 3;
-    case 17: return 4;
+    case 16: return cc_accept_button() + 1;
+    case 17: return cc_back_button() + 1;
     case 18: return 2;
     case 19: return 1;
     case 22: return cc_bind[CC_ACT_LIGHT] + 1;
@@ -374,7 +375,7 @@ static AsVal native_get_button_art(AsVm *vm, AsVal this_, int argc, AsVal *argv)
     (void)this_;
     AsVal icon = ARG(0);
     if (icon.t == V_OBJ && icon.o->type == OBJ_MC)
-        as_mc_goto(vm, (AsMc *)icon.o, button_frame(as_toint32(vm, ARG(1))) - 1, 0);
+        as_mc_goto(vm, (AsMc *)icon.o, cc_button_frame(as_toint32(vm, ARG(1))) - 1, 0);
     return as_undef();
 }
 
@@ -946,7 +947,7 @@ AsMc *cc_menu_highlight_clip(AsMc *panel, Mat *m) {
 
 void cc_menu_highlight(AsVm *vm, AsMc *panel, int item) {
     // the buttons keep their size; the chosen one glows (drawn, cc_menu_power_button) with the
-    // accept button (Cross) on its bottom-right corner, as the newer menu shows the power button
+    // accept button on its bottom-right corner, as the newer menu shows the power button
     AsMc *hl = panel_child(panel, g_layout->highlight), *b = panel_child(panel, g_layout->button[item]);
     if (!hl || !b) return;
     hl_item = item;
@@ -966,11 +967,11 @@ void cc_menu_highlight(AsVm *vm, AsMc *panel, int item) {
     set_num(vm, hl, "_yscale", sy * 100);
     set_num(vm, hl, "_x", (r[0] - nb[0] * sx) / 20);
     set_num(vm, hl, "_y", (r[1] - nb[1] * sy) / 20);
-    for (int i = 0; i < hl->ndisp; i++) {   // the icon stays round, and shows Cross
+    for (int i = 0; i < hl->ndisp; i++) {   // the icon stays round, and shows the accept button
         AsMc *icon = hl->disp[i].mc;
         if (!icon) continue;
         set_num(vm, icon, "_xscale", 100 * sy / sx);
-        as_mc_goto(vm, icon, button_frame(16) - 1, 0);
+        as_mc_goto(vm, icon, cc_button_frame(16) - 1, 0);
     }
 }
 

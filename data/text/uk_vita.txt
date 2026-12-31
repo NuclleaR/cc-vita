@@ -62,6 +62,11 @@ help.controls.run = Біг
 help.controls.select = Вибір предмета
 help.controls.pause = Пауза
 
+help.button.square = Квадрат
+help.button.triangle = Трикутник
+help.button.cross = Хрестик
+help.button.circle = Кружок
+
 # How to Play: the same words are in uk.txt, 409 to 442 and 279 to 313
 help.howto.1.title = Комбо
 help.howto.1.txt1 = Виконуй комбо, чергуючи

@@ -1,4 +1,5 @@
 #include "hostfont.h"
+#include "render.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -237,4 +238,20 @@ HostFont *hostfont_load(const char *fnt_path, const char *dds_path, const char *
     free(ours);
     free(dds);
     return hf;
+}
+
+int hostfont_upload(HostFont *hf, void *(*alloc)(size_t bytes, void *ctx), void *ctx) {
+    size_t n = 0;
+    for (int c = 0; c < hf->nglyphs; c++) n += hf->glyphs[c].box.mesh.nverts;
+    TexVertex *v = n ? alloc(n * sizeof *v, ctx) : NULL;
+    if (!v) return 0;
+    for (int c = 0; c < hf->nglyphs; c++) {
+        Mesh *m = &hf->glyphs[c].box.mesh;
+        if (!m->nverts) continue;
+        for (int i = 0; i < m->nverts; i++)
+            v[i] = (TexVertex){m->xy[i * 2], m->xy[i * 2 + 1], 0.5f, m->uv[i * 2], m->uv[i * 2 + 1]};
+        m->gpu = v;
+        v += m->nverts;
+    }
+    return 1;
 }

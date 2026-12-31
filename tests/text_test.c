@@ -458,7 +458,7 @@ static void book_pages(Movie *pause, const HostFont *hf) {
         cc_language_set(NULL, LANGUAGES[l].language);
         const char *name = LANGUAGES[l].name;
         float words = 1000;
-        int fits = 1, says = 1;
+        int fits = 1, says = 1, swap = 1;
         for (int fresh = -1; fresh <= 1; fresh += 2)
             for (int choice = 0; choice < 4; choice++) {
                 HelpBook hb;
@@ -468,6 +468,11 @@ static void book_pages(Movie *pause, const HostFont *hf) {
                 hb.text_size = choice % HB_TEXT_N;
                 hb.language = cc_language();
                 hb.row = choice * 2;
+                cc_bind_reset();
+                if (choice & 1) {   // Block / Magic with the longest names it can have
+                    cc_bind[CC_ACT_BLOCK] = 1;
+                    cc_bind[CC_ACT_MAGIC] = 0;
+                }
                 help_book_update(&hb, 0, 1, &sound);
                 render_begin(&dl);
                 help_book_build(&hb, pause, K, &dl);
@@ -477,9 +482,13 @@ static void book_pages(Movie *pause, const HostFont *hf) {
                 fits &= tidy(what, g, n, PAGE_X0, 4, PAGE_X1, PAGE_Y1);
                 words = fminf(words, smallest(g, n));
                 says &= size_of(g, n, l ? "Українська" : "English") > 0 && size_of(g, n, l ? "Мова" : "Language") > 0;
+                const char *buttons = !(choice & 1) ? "L / R" : l ? "Трикутник / Квадрат" : "Triangle / Square";
+                swap &= size_of(g, n, l ? "Блок / Магія" : "Block / Magic") > 0 && size_of(g, n, buttons) > 0;
             }
+        cc_bind_reset();
         check(words >= 22 && fits, "%s Settings can be read (the smallest letters are %.0f) and fit", name, words);
         check(says, "and have the language");
+        check(swap, "and Block / Magic with the names of its buttons");
 
         for (int book = 0; book < 4; book++) {
             if (book == HB_SETTINGS) continue;

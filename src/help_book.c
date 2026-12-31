@@ -112,6 +112,14 @@ int help_book_update(HelpBook *hb, unsigned pressed, float dt, int *sound) {
             *sound = 0;
             return 1;
         }
+        if (hb->row == HB_ROW_SHOULDERS) {   // Block / Magic: left or right gives each the other's button
+            int block = cc_bind[CC_ACT_BLOCK];
+            cc_bind[CC_ACT_BLOCK] = cc_bind[CC_ACT_MAGIC];
+            cc_bind[CC_ACT_MAGIC] = block;
+            hb->changed = 1;
+            *sound = 0;
+            return 1;
+        }
         if (hb->row == HB_ROW_ITEM_SWITCH || hb->row == HB_ROW_LANGUAGE) {   // left / right go round the choices
             if (hb->row == HB_ROW_LANGUAGE) hb->language = (hb->language + step + CC_LANGUAGES) % CC_LANGUAGES;
             else hb->item_switch = (hb->item_switch + step + HB_SWITCH_N) % HB_SWITCH_N;
@@ -581,10 +589,18 @@ static void settings_page(DrawList *out, Art *a, float k, const HelpBook *hb, fl
     float mx, my, bw;
     book_middle(a, &mx, &my, &bw);
     static const char *keys[] = {"help.settings.music",      "help.settings.sfx",     "help.settings.autopotion",
-                                 "help.settings.itemswitch", "help.settings.hudsize", "help.settings.textsize",
-                                 "help.settings.language",   "help.settings.fresh"};
-    static const char *fb[] = {"Music Volume", "SFX Volume",     "Auto Potion", "Item Switch",
+                                 NULL,                       "help.settings.itemswitch", "help.settings.hudsize",
+                                 "help.settings.textsize",   "help.settings.language", "help.settings.fresh"};
+    static const char *fb[] = {"Music Volume", "SFX Volume",     "Auto Potion", NULL,        "Item Switch",
                                "HUD Size",     "Menu Text Size", "Language",    "FRESH Look"};
+    char shoulders[96], on_buttons[96];   // Block / Magic: the Controls page's words, and the buttons they're on
+    const char *button_names[CC_ACTIONS] = {words("help.button.square", "Square"), words("help.button.triangle", "Triangle"),
+                                            words("help.button.cross", "Cross"), words("help.button.circle", "Circle"),
+                                            "L", "R"};
+    snprintf(shoulders, sizeof shoulders, "%s / %s", words("help.controls.block", "Block"),
+             words("help.controls.magic", "Magic"));
+    snprintf(on_buttons, sizeof on_buttons, "%s / %s", button_names[cc_bind[CC_ACT_BLOCK]],
+             button_names[cc_bind[CC_ACT_MAGIC]]);
     float sc = place_scale(a);
     int rows = settings_rows(hb);
     float top, bottom, dummy;   // between the sword under the title and the prompts
@@ -613,7 +629,7 @@ static void settings_page(DrawList *out, Art *a, float k, const HelpBook *hb, fl
                 text_in(out, k, label, lx, y, ls, 0, w, c, alpha);
             }
         } else {
-            text_in(out, k, words(keys[r], fb[r]), lx, y, ls, 0, w, c, alpha);
+            text_in(out, k, r == HB_ROW_SHOULDERS ? shoulders : words(keys[r], fb[r]), lx, y, ls, 0, w, c, alpha);
         }
         if (r <= HB_ROW_SFX) {
             volume_bar(out, a, k, vx, y, w, step - 5 * sc, hb->volume[r], r == hb->row, alpha);
@@ -621,7 +637,9 @@ static void settings_page(DrawList *out, Art *a, float k, const HelpBook *hb, fl
         }
         const char *v;
         int first = 0, last = 0;   // no arrow past the ends of the sizes
-        if (r == HB_ROW_ITEM_SWITCH) {
+        if (r == HB_ROW_SHOULDERS) {
+            v = on_buttons;
+        } else if (r == HB_ROW_ITEM_SWITCH) {
             static const char *sk[HB_SWITCH_N] = {"help.settings.switch.stick", "help.settings.switch.front",
                                                   "help.settings.switch.rear", "help.settings.switch.both"};
             static const char *sf[HB_SWITCH_N] = {"Right Stick", "Front Touch", "Rear Touch", "Front + Rear Touch"};
@@ -741,6 +759,12 @@ static void prompt(DrawList *out, Art *a, float k, int cid, const float b[4], fl
     text_in(out, k, label, tx, PROMPT_Y, PROMPT_SIZE, 1, x1 - tx, INK, alpha);
 }
 
+// the accept (or back) button's prompt; the clips are Cross, Circle, Square, Triangle
+static void menu_prompt(DrawList *out, Art *a, float k, int accept, float x, float x1, const char *label, float alpha) {
+    int clip = (accept ? cc_accept_button() : cc_back_button()) - 2;
+    prompt(out, a, k, a->buttons[clip], a->button_b[clip], x, x1, label, alpha);
+}
+
 // the page-turn prompts: the D-pad with the way to press lit
 static void dpad_prompt(DrawList *out, Art *a, float k, int right, float x, float x1, const char *label, float alpha) {
     const float d = 36, tx = x + d / 2 + 6;
@@ -778,7 +802,7 @@ void help_book_build(const HelpBook *hb, Movie *mv, float k, DrawList *out) {
     } else {
         settings_page(out, a, k, hb, alpha);
     }
-    prompt(out, a, k, a->buttons[1], a->button_b[1], BACK_X, PROMPT_X1, words("help.back", "Back"), alpha);
+    menu_prompt(out, a, k, 0, BACK_X, PROMPT_X1, words("help.back", "Back"), alpha);
 }
 
 // ---- a page for other menus ------------------------------------------------------------
@@ -843,6 +867,6 @@ void help_book_build_page(const HbPage *pg, Movie *mv, float k, DrawList *out) {
             text_in(out, k, line, mx, ny, 23 * sc, 2, w, INK, alpha);
     }
     page_turn(out, a, k, pg->turn, pg->turn_dir, alpha);   // as How to Play's
-    if (pg->accept) prompt(out, a, k, a->buttons[0], a->button_b[0], 440, BACK_X - 24, pg->accept, alpha);
-    if (pg->back) prompt(out, a, k, a->buttons[1], a->button_b[1], BACK_X, PROMPT_X1, pg->back, alpha);
+    if (pg->accept) menu_prompt(out, a, k, 1, 440, BACK_X - 24, pg->accept, alpha);
+    if (pg->back) menu_prompt(out, a, k, 0, BACK_X, PROMPT_X1, pg->back, alpha);
 }

@@ -16,9 +16,10 @@ enum { HB_UP = 1, HB_DOWN = 2, HB_LEFT = 4, HB_RIGHT = 8, HB_PREV = 16, HB_NEXT 
 #define HB_VOLUME_STEPS 10
 // Settings' Item Switch: bit 1 the front touch screen, bit 2 the rear pad (left half previous, right next)
 enum { HB_SWITCH_STICK, HB_SWITCH_FRONT, HB_SWITCH_REAR, HB_SWITCH_BOTH, HB_SWITCH_N };
-// Settings' rows, top to bottom (FRESH Look only on the title's, with its files)
-enum { HB_ROW_MUSIC, HB_ROW_SFX, HB_ROW_AUTO_POTION, HB_ROW_ITEM_SWITCH, HB_ROW_HUD, HB_ROW_TEXT, HB_ROW_LANGUAGE,
-       HB_ROW_FRESH };
+// Settings' rows, top to bottom (FRESH Look only on the title's, with its files). SHOULDERS is
+// Block / Magic: it swaps the two actions' buttons in cc_bind, as the Controls page would
+enum { HB_ROW_MUSIC, HB_ROW_SFX, HB_ROW_AUTO_POTION, HB_ROW_SHOULDERS, HB_ROW_ITEM_SWITCH, HB_ROW_HUD, HB_ROW_TEXT,
+       HB_ROW_LANGUAGE, HB_ROW_FRESH };
 // Settings' HUD Size (the players' corners in levels) and Menu Text Size (the pause menu's
 // words): their choices and the scale each draws at
 #define HB_HUD_N 4
@@ -58,7 +59,7 @@ extern Movie *help_book_fresh_logo;
 
 // A page of the same book for other menus (the Wi-Fi lobby): a title, lines down the middle
 // (one chosen, pulsing like Settings' rows; the rest in ink), a big code in boxes (one box
-// chosen), a note near the bottom, and the accept / back prompts.
+// chosen), a note near the bottom, and the accept / back prompts (cc_circle_accepts).
 #define HB_PAGE_LINES 8
 typedef struct {
     const char *title;

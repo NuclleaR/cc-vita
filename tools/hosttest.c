@@ -309,6 +309,7 @@ static Movie *host_loader(AsVm *vm, const char *url) {
     if (m && CC_BETA_STICKER) cc_menu_beta_sticker_build(m);
     if (m && getenv("CC_PS_BUTTONS"))   // as the Vita does for every file it loads
         cc_buttons_playstation(m, btn_style());
+    if (m && !strcasecmp(base, "QUOFF.swf")) cc_buttons_menu_roles(m);
                 printf("  [load] %s%s", base, m ? "" : " FAILED");
                 if (fixed) printf(" (put back %d layer%s the file lost)", fixed, fixed > 1 ? "s" : "");
                 printf("\n");
@@ -611,6 +612,22 @@ static int as_mode(int argc, char **argv) {
             if (n >= 2 && f >= kf && f < kf + (n == 3 ? hold : 2) && code > 0 && code < 256) cc_keys[code] = 1;
             p = strchr(p, ',');
             if (p) p++;
+        }
+        // CC_PAD="frame:button[:hold],...": the pad's buttons as the Vita gives them to the scripts
+        // (cc_bind's numbers: 0 Square, 1 Triangle, 2 Cross, 3 Circle, 4 L, 5 R)
+        unsigned pad_held = 0;
+        for (const char *p = net_mode ? NULL : getenv("CC_PAD"); p && *p;) {
+            int kf = 0, button = -1, hold = 2;
+            int n = sscanf(p, "%d:%d:%d", &kf, &button, &hold);
+            if (n >= 2 && f >= kf && f < kf + (n == 3 ? hold : 2) && button >= 0 && button < CC_ACTIONS) pad_held |= 1u << button;
+            p = strchr(p, ',');
+            if (p) p++;
+        }
+        if (pad_held) {
+            Movie *map = NULL;
+            for (int i = 0; i < nmovie_cache; i++)
+                if (!strcasecmp(movie_cache[i].name, "MAP.swf")) map = movie_cache[i].m;
+            cc_port_keys(1, cc_pad_actions(pad_held, cc_jump_accepts(vm, map)));
         }
         // CC_SET="frame:object_path.name=number,...": set a script variable (e.g. move a player)
         for (const char *p = getenv("CC_SET"); p && *p;) {
@@ -1206,6 +1223,7 @@ static int help_mode(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
+    if (getenv("CC_CIRCLE")) cc_circle_accepts = 1;   // CC_CIRCLE=1: Circle accepts, as on a Japanese console
     if (getenv("CC_TEXT_SCALE")) pause_menu_text_scale = atof(getenv("CC_TEXT_SCALE"));   // Settings' Menu Text Size
     if (argc > 1 && !strcmp(argv[1], "--help")) return help_mode(argc, argv);
     if (argc > 1 && !strcmp(argv[1], "--as")) return as_mode(argc, argv);

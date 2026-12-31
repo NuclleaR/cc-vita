@@ -29,7 +29,9 @@ game's own ActionScript 1 from the user's PC copy on a small AVM1 engine written
 - `tools/hosttest.c` – PC harness (`--as GAME_DIR MAIN.swf out frames every`). Env: CC_KEYS,
   CC_CALL (frame:fn:args, 'str #num path; a.b.method is called on a.b), CC_SET
   (frame:path.name=num), AS_ARGS (print calls of named script functions), AS_PRINT, AS_TRACE_EVERY,
-  AS_GOTO, AS_CALLS, CC_STRINGS, CC_FONT_DIR, CC_PS_BUTTONS, CC_REPAIR_DEBUG.
+  AS_GOTO, AS_CALLS, CC_STRINGS, CC_FONT_DIR, CC_PS_BUTTONS, CC_REPAIR_DEBUG, CC_CIRCLE=1 (a
+  console where Circle accepts), CC_PAD (frame:button[:hold], the pad's buttons as the Vita gives
+  them to the scripts; cc_bind's numbers).
 
 ## Build / device
 VitaSDK in WSL; `cmake .. && make` in build/. Vita: ux0:data/CastleCrashers/{game,levels,fonts,sfx,
@@ -490,6 +492,24 @@ engine into OUT/<file>.cut (47 MB for all 137 files), which go to ux0:data/Castl
 
 Tests: `tests/run.sh [GAME_DIR]` builds the engine and hosttest in build/host and runs them;
 GAME_DIR (your copy, with game/ and levels/) adds the tests on the game's own files.
+
+## Accept and back follow the console (2026-12-30)
+- A Japanese Vita confirms with Circle. main.c read_enter_button reads the system setting into
+  cc_circle_accepts; cc_accept_button/cc_back_button (cc_host.c) give the button for each role, and
+  the menus, cc_pad_actions and the prompts (button codes 16 and 17) all ask them. Combat buttons
+  don't move.
+- Joining at character select (f_CheckJoin) and the world map read the JUMP key for accept, so on
+  those screens jump comes from the accept button (cc_jump_accepts), wherever the player put it.
+- QUOFF.swf places its A and B clips directly: cc_buttons_menu_roles swaps the join and back ones.
+- Settings, Block / Magic swaps the two in cc_bind, saved in settings.txt's "buttons =" line.
+- src/fps.c counts the pictures shown per second, drawn last at the top right.
+- The font's glyphs are in GPU memory of their own (hostfont_upload). vita2d's pool starts over with
+  each picture, also while the GPU still draws the one before: with the glyphs copied there, the
+  counter's letters came out in the game's texts ("Press to join" said "12 FP S12 FPS"). Anything
+  else drawn from the pool whose place in it changes from picture to picture can do the same.
+- Vita3K: "sys-button: 0" in its config.yml is a console where Circle accepts, 1 is Cross. To script
+  the pad there, replace both sceCtrlPeekBufferPositive (intro, title) and
+  sceCtrlPeekBufferPositiveExt2 (the game: pads_read).
 
 ## Bigger menus, Ukrainian, Settings' Language (2026-12-30)
 - The menus' words are larger than castle.exe's (its sizes are for a television): pause_menu.c's

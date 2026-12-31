@@ -32,4 +32,8 @@ HostFont *hostfont_load(const char *fnt_path, const char *dds_path, const char *
 // The letter, or NULL if the font has none.
 const HostGlyph *hostfont_glyph(const HostFont *hf, unsigned code);
 
+// Puts every glyph's corners in one block of the GPU's memory (alloc, as render_upload's), so the
+// text isn't copied for each picture. 0 when there's no memory: it's then copied as before.
+int hostfont_upload(HostFont *hf, void *(*alloc)(size_t bytes, void *ctx), void *ctx);
+
 #endif

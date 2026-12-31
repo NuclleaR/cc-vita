@@ -21,7 +21,7 @@ set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -Wall -std=gnu11")
 
 include_directories(third_party/libtess2/Include)
 
-set(APP_SOURCES src/main.c src/as_core.c src/as_mc.c src/as_lib.c src/as_render.c src/cc_host.c src/cc_native.c src/hostfont.c src/audio.c src/strtab.c src/language.c src/cc_buttons.c src/pause_menu.c src/help_book.c src/custom_char.c src/workshop_pak.c src/custom_animal.c src/paint_jr.c src/weapon_look.c)
+set(APP_SOURCES src/main.c src/as_core.c src/as_mc.c src/as_lib.c src/as_render.c src/cc_host.c src/cc_native.c src/hostfont.c src/audio.c src/strtab.c src/language.c src/cc_buttons.c src/pause_menu.c src/help_book.c src/custom_char.c src/workshop_pak.c src/custom_animal.c src/paint_jr.c src/weapon_look.c src/fps.c)
 
 add_executable(${PROJECT_NAME}
   ${APP_SOURCES}
@@ -53,6 +53,7 @@ target_link_libraries(${PROJECT_NAME}
   ScePvf_stub
   SceCommonDialog_stub
   SceAppMgr_stub
+  SceAppUtil_stub
   ScePower_stub
   SceRtc_stub
   freetype
@@ -66,7 +67,7 @@ target_link_libraries(${PROJECT_NAME}
 if(CC_NET)
 target_sources(${PROJECT_NAME} PRIVATE src/net.c src/netplay.c src/upnp.c src/lobby.c)
 target_compile_definitions(${PROJECT_NAME} PRIVATE CC_NET)
-target_link_libraries(${PROJECT_NAME} SceNet_stub SceNetCtl_stub SceAppUtil_stub SceHttp_stub SceSsl_stub pthread)
+target_link_libraries(${PROJECT_NAME} SceNet_stub SceNetCtl_stub SceHttp_stub SceSsl_stub pthread)
 endif()
 
 # Vita trophies (need the NoTrpDrm plugin): an unsigned trophy pack and its NP communication id.
