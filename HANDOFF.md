@@ -37,7 +37,14 @@ game's own ActionScript 1 from the user's PC copy on a small AVM1 engine written
 VitaSDK in WSL; `cmake .. && make` in build/. Vita: ux0:data/CastleCrashers/{game,levels,fonts,sfx,
 music}/, strings_en.txt, strings_vita_en.txt, strings_help_en.txt (Help & Options' words:
 `tools/extract_help.py --exe castle.exe --out strings_help_en.txt`), settings.txt (volumes, "buttons =" remap from the Controls page: cc_bind), save.dat. VPK to ux0:downloads via VitaShell FTP.
-LiveArea: `tools/livearea/make_livearea.sh GAME_DIR FONTS_DIR OUT` renders the art from the game
+A VPK for others (2027-01-01): `tools/release/make_release.sh` in the VitaSDK container, then publish all
+of build/release/publish in one release, tagged on the commit it was built from. No game art in it: the
+LiveArea is tools/livearea/draw_cover.py's and the name "CC Vita (unofficial)" (both are what a build
+without LIVEAREA_DIR gets). mpg123 and pthread-embedded are LGPL and linked statically, hence their
+sources beside the VPK; sources.py pins them and stops when the SDK has others. tests/vpk_test.py looks
+over the finished VPK and the linker's map. Releases up to 2026-11-05 had the game's art and no licenses.
+The list of public games is still on Jah's server (CC_LOBBY_URL in cc_host.h).
+LiveArea with the game's art, for one's own console: `tools/livearea/make_livearea.sh GAME_DIR FONTS_DIR OUT` renders it from the game
 files (title scene, logo, The Behemoth bird, a knight's head for the icon), then `cmake
 -DLIVEAREA_DIR=OUT`. PNGs never in git. The game starts from the system's own gate (template.xml, style
 a1): the Vita draws its frame and the blue Start button (in the console's language) over startup.png,

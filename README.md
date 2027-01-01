@@ -1,6 +1,8 @@
 # cc-vita
 
-A native PS Vita port of Castle Crashers (the original, classic look, not Remastered). A custom engine runs the game's own Flash content and ActionScript from your copy of the game, drawn on the Vita's GPU at full speed.
+An unofficial native PS Vita port of Castle Crashers (the original, classic look, not Remastered). A custom engine runs the game's own Flash content and ActionScript from your copy of the game, drawn on the Vita's GPU at full speed.
+
+This is a fan project. It is not made, approved or supported by The Behemoth, who own Castle Crashers.
 
 **No game data is included, and none may ever be committed (see `.gitignore`).** You need your own copy of Castle Crashers on PC (Steam). The app reads the data files from it at runtime. Please don't ask for or share game files.
 
@@ -10,9 +12,9 @@ You need a PS Vita with HENkaku or Ensō and VitaShell, plus your own Steam copy
 
 ### 1. Install the app
 
-1. Get `cc-vita.vpk` from this repository's [releases](https://github.com/unclejahjah/cc-vita/releases/latest), or build it yourself (see [Building](#building)).
+1. Get `cc-vita.vpk` from this repository's [releases](../../releases/latest), or build it yourself (see [Building](#building)).
 2. Copy the VPK to the Vita, for example to `ux0:downloads/`.
-3. In VitaShell, open the VPK and press Cross to install it. The "Castle Crashers" bubble appears on the home screen.
+3. In VitaShell, open the VPK and press Cross to install it. The "CC Vita (unofficial)" bubble appears on the home screen.
 
 To update, install the new VPK over the old one. Your save and settings are kept.
 
@@ -156,7 +158,11 @@ cmake ..
 make
 ```
 
-This builds `cc_vita.vpk`. Python 3 is needed, too: it draws the Ukrainian letters.
+This builds `cc_vita.vpk`. Python 3 is needed, too: it draws the Ukrainian letters and the LiveArea art.
+
+### A VPK for others
+
+`tools/release/make_release.sh` builds the VPK that may be published, and puts what has to go with it in `build/release/publish`: the sources of the two LGPL libraries in it (mpg123 and pthread-embedded) and the sums of all the files. It stops if something of the game's, or a library without its license, got in. Put all the files in one release, its tag on the commit they were built from, so that anyone can build the program again with other versions of those libraries.
 
 ### Benchmark
 
@@ -170,7 +176,9 @@ msaa = 4
 
 ### LiveArea art
 
-The bubble and LiveArea art are made from the game's art, so they stay out of the repository. `tools/livearea/make_livearea.sh GAME_DIR FONTS_DIR OUT` renders them from your game files, then `cmake -DLIVEAREA_DIR=OUT ..` puts them in the VPK. The script needs Python with Pillow and NumPy. The game starts from the system's own gate, the framed picture with the blue Start button. A build without the art gets the default LiveArea.
+The VPK has a bubble and LiveArea art of its own, drawn by `tools/livearea/draw_cover.py`. The game starts from the system's own gate, the framed picture with the blue Start button.
+
+For your own console you can have the game's art there. `tools/livearea/make_livearea.sh GAME_DIR FONTS_DIR OUT` renders it from your game files (it needs Python with Pillow and NumPy), then `cmake -DLIVEAREA_DIR=OUT ..` puts it in the VPK, which is then named "Castle Crashers". That art belongs to The Behemoth: don't commit it, and don't share a VPK with it.
 
 ## Desktop harness
 
@@ -193,6 +201,8 @@ The bubble and LiveArea art are made from the game's art, so they stay out of th
 ## License
 
 The source code is under the MIT License, see `LICENSE`. That does not cover Castle Crashers or any of its art, audio, data or names, which belong to The Behemoth.
+
+The program has libraries in it under licenses of their own, among them mpg123 and pthread-embedded under the LGPL 2.1. [`licenses/README.txt`](licenses/README.txt) lists them all; the VPK has it with their full texts, in `licenses/`.
 
 ---
 
